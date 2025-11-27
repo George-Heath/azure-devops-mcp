@@ -437,18 +437,19 @@ describe("configureTestPlanTools", () => {
   });
 
   describe("create_test_suite tool", () => {
-    it("should call createTestSuite with the correct parameters and return the expected result", async () => {
+    it("should call createTestSuite with the correct parameters for static suite (default)", async () => {
       configureTestPlanTools(server, tokenProvider, connectionProvider);
       const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === "testplan_create_test_suite");
       if (!call) throw new Error("testplan_create_test_suite tool not registered");
       const [, , , handler] = call;
 
-      (mockTestPlanApi.createTestSuite as jest.Mock).mockResolvedValue({ id: 10, name: "New Test Suite" });
+      (mockTestPlanApi.createTestSuite as jest.Mock).mockResolvedValue({ id: 10, name: "New Test Suite", suiteType: 2 });
       const params = {
         project: "proj1",
         planId: 1,
         parentSuiteId: 5,
         name: "New Test Suite",
+        suiteType: "static",
       };
       const result = await handler(params);
 
@@ -464,7 +465,181 @@ describe("configureTestPlanTools", () => {
         "proj1",
         1
       );
-      expect(result.content[0].text).toBe(JSON.stringify({ id: 10, name: "New Test Suite" }, null, 2));
+      expect(result.content[0].text).toBe(JSON.stringify({ id: 10, name: "New Test Suite", suiteType: 2 }, null, 2));
+    });
+
+    it("should create requirement-based test suite with requirementId", async () => {
+      configureTestPlanTools(server, tokenProvider, connectionProvider);
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === "testplan_create_test_suite");
+      if (!call) throw new Error("testplan_create_test_suite tool not registered");
+      const [, , , handler] = call;
+
+      (mockTestPlanApi.createTestSuite as jest.Mock).mockResolvedValue({
+        id: 20,
+        name: "1128694: User Story Title",
+        suiteType: 3,
+        requirementId: 1128694,
+      });
+      const params = {
+        project: "proj1",
+        planId: 1,
+        parentSuiteId: 5,
+        suiteType: "requirement",
+        requirementId: 1128694,
+      };
+      const result = await handler(params);
+
+      expect(mockTestPlanApi.createTestSuite).toHaveBeenCalledWith(
+        {
+          name: "",
+          parentSuite: {
+            id: 5,
+            name: "",
+          },
+          suiteType: 3,
+          requirementId: 1128694,
+        },
+        "proj1",
+        1
+      );
+      expect(result.content[0].text).toContain("suiteType");
+      expect(result.content[0].text).toContain("1128694");
+    });
+
+    it("should create requirement-based test suite with optional custom name", async () => {
+      configureTestPlanTools(server, tokenProvider, connectionProvider);
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === "testplan_create_test_suite");
+      if (!call) throw new Error("testplan_create_test_suite tool not registered");
+      const [, , , handler] = call;
+
+      (mockTestPlanApi.createTestSuite as jest.Mock).mockResolvedValue({
+        id: 21,
+        name: "Custom Requirement Suite Name",
+        suiteType: 3,
+        requirementId: 1128694,
+      });
+      const params = {
+        project: "proj1",
+        planId: 1,
+        parentSuiteId: 5,
+        name: "Custom Requirement Suite Name",
+        suiteType: "requirement",
+        requirementId: 1128694,
+      };
+      const result = await handler(params);
+
+      expect(mockTestPlanApi.createTestSuite).toHaveBeenCalledWith(
+        {
+          name: "Custom Requirement Suite Name",
+          parentSuite: {
+            id: 5,
+            name: "",
+          },
+          suiteType: 3,
+          requirementId: 1128694,
+        },
+        "proj1",
+        1
+      );
+      expect(result.content[0].text).toContain("Custom Requirement Suite Name");
+    });
+
+    it("should create query-based test suite with queryString", async () => {
+      configureTestPlanTools(server, tokenProvider, connectionProvider);
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === "testplan_create_test_suite");
+      if (!call) throw new Error("testplan_create_test_suite tool not registered");
+      const [, , , handler] = call;
+
+      (mockTestPlanApi.createTestSuite as jest.Mock).mockResolvedValue({
+        id: 30,
+        name: "Query Based Suite",
+        suiteType: 1,
+      });
+      const params = {
+        project: "proj1",
+        planId: 1,
+        parentSuiteId: 5,
+        name: "Query Based Suite",
+        suiteType: "query",
+        queryString: "SELECT [System.Id] FROM WorkItems WHERE [System.WorkItemType] = 'Test Case'",
+      };
+      const result = await handler(params);
+
+      expect(mockTestPlanApi.createTestSuite).toHaveBeenCalledWith(
+        {
+          name: "Query Based Suite",
+          parentSuite: {
+            id: 5,
+            name: "",
+          },
+          suiteType: 1,
+          queryString: "SELECT [System.Id] FROM WorkItems WHERE [System.WorkItemType] = 'Test Case'",
+        },
+        "proj1",
+        1
+      );
+      expect(result.content[0].text).toContain("Query Based Suite");
+    });
+
+    it("should return error when requirement suite is missing requirementId", async () => {
+      configureTestPlanTools(server, tokenProvider, connectionProvider);
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === "testplan_create_test_suite");
+      if (!call) throw new Error("testplan_create_test_suite tool not registered");
+      const [, , , handler] = call;
+
+      const params = {
+        project: "proj1",
+        planId: 1,
+        parentSuiteId: 5,
+        suiteType: "requirement",
+        // requirementId intentionally missing
+      };
+      const result = await handler(params);
+
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain("requirementId is required when suiteType is 'requirement'");
+      expect(mockTestPlanApi.createTestSuite).not.toHaveBeenCalled();
+    });
+
+    it("should return error when query suite is missing queryString", async () => {
+      configureTestPlanTools(server, tokenProvider, connectionProvider);
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === "testplan_create_test_suite");
+      if (!call) throw new Error("testplan_create_test_suite tool not registered");
+      const [, , , handler] = call;
+
+      const params = {
+        project: "proj1",
+        planId: 1,
+        parentSuiteId: 5,
+        name: "Query Suite Without Query",
+        suiteType: "query",
+        // queryString intentionally missing
+      };
+      const result = await handler(params);
+
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain("queryString is required when suiteType is 'query'");
+      expect(mockTestPlanApi.createTestSuite).not.toHaveBeenCalled();
+    });
+
+    it("should return error when static suite is missing name", async () => {
+      configureTestPlanTools(server, tokenProvider, connectionProvider);
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === "testplan_create_test_suite");
+      if (!call) throw new Error("testplan_create_test_suite tool not registered");
+      const [, , , handler] = call;
+
+      const params = {
+        project: "proj1",
+        planId: 1,
+        parentSuiteId: 5,
+        suiteType: "static",
+        // name intentionally missing
+      };
+      const result = await handler(params);
+
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain("name is required when suiteType is 'static'");
+      expect(mockTestPlanApi.createTestSuite).not.toHaveBeenCalled();
     });
 
     it("should handle API errors when creating test suite", async () => {
@@ -480,6 +655,7 @@ describe("configureTestPlanTools", () => {
         planId: 1,
         parentSuiteId: 5,
         name: "Failed Test Suite",
+        suiteType: "static",
       };
 
       const result = await handler(params);
@@ -504,6 +680,7 @@ describe("configureTestPlanTools", () => {
         planId: 2,
         parentSuiteId: 10,
         name: "Child Test Suite",
+        suiteType: "static",
       };
       const result = await handler(params);
 
@@ -544,6 +721,7 @@ describe("configureTestPlanTools", () => {
         planId: 1,
         parentSuiteId: 5,
         name: "Empty Response Suite",
+        suiteType: "static",
       };
       const result = await handler(params);
 

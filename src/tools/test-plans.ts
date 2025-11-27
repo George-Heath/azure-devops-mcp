@@ -3,7 +3,7 @@
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebApi } from "azure-devops-node-api";
-import { SuiteExpand, TestPlanCreateParams } from "azure-devops-node-api/interfaces/TestPlanInterfaces.js";
+import { SuiteExpand, TestPlanCreateParams, TestSuiteCreateParams, TestSuiteType } from "azure-devops-node-api/interfaces/TestPlanInterfaces.js";
 import { z } from "zod";
 
 const Test_Plan_Tools = {
@@ -92,26 +92,77 @@ function configureTestPlanTools(server: McpServer, _: () => Promise<string>, con
 
   server.tool(
     Test_Plan_Tools.create_test_suite,
-    "Creates a new test suite in a test plan.",
+    "Creates a new test suite in a test plan. Supports static, requirement-based, and query-based suite types.",
     {
       project: z.string().describe("Project ID or project name"),
       planId: z.number().describe("ID of the test plan that contains the suites"),
       parentSuiteId: z.number().describe("ID of the parent suite under which the new suite will be created, if not given by user this can be id of a root suite of the test plan"),
-      name: z.string().describe("Name of the child test suite"),
+      name: z
+        .string()
+        .optional()
+        .describe("Name of the test suite. Required for static and query-based suites. For requirement-based suites, the name is automatically derived from the linked requirement if not provided."),
+      suiteType: z
+        .enum(["static", "requirement", "query"])
+        .default("static")
+        .describe(
+          "Type of test suite to create: 'static' (default) for manually managed test cases, 'requirement' for suites linked to a work item (e.g., User Story), or 'query' for suites populated by a work item query."
+        ),
+      requirementId: z
+        .number()
+        .optional()
+        .describe(
+          "The work item ID of the requirement (e.g., User Story, Feature) to link. Required when suiteType is 'requirement'. The suite will automatically include test cases linked to this requirement."
+        ),
+      queryString: z.string().optional().describe("The work item query string for query-based suites. Required when suiteType is 'query'."),
     },
-    async ({ project, planId, parentSuiteId, name }) => {
+    async ({ project, planId, parentSuiteId, name, suiteType, requirementId, queryString }) => {
       try {
+        // Validate required fields based on suite type
+        if (suiteType === "requirement" && !requirementId) {
+          return {
+            content: [{ type: "text", text: "Error: requirementId is required when suiteType is 'requirement'" }],
+            isError: true,
+          };
+        }
+        if (suiteType === "query" && !queryString) {
+          return {
+            content: [{ type: "text", text: "Error: queryString is required when suiteType is 'query'" }],
+            isError: true,
+          };
+        }
+        if (suiteType === "static" && !name) {
+          return {
+            content: [{ type: "text", text: "Error: name is required when suiteType is 'static'" }],
+            isError: true,
+          };
+        }
+
         const connection = await connectionProvider();
         const testPlanApi = await connection.getTestPlanApi();
 
-        const testSuiteToCreate = {
-          name,
+        // Map suite type string to API enum value
+        // API values: 1 = DynamicTestSuite (query), 2 = StaticTestSuite, 3 = RequirementTestSuite
+        const suiteTypeMap: Record<string, TestSuiteType> = {
+          query: TestSuiteType.DynamicTestSuite,
+          static: TestSuiteType.StaticTestSuite,
+          requirement: TestSuiteType.RequirementTestSuite,
+        };
+
+        const testSuiteToCreate: TestSuiteCreateParams = {
+          name: name || "",
           parentSuite: {
             id: parentSuiteId,
             name: "",
           },
-          suiteType: 2,
+          suiteType: suiteTypeMap[suiteType],
+          requirementId: suiteType === "requirement" ? requirementId : undefined,
         };
+
+        // Add queryString for query-based suites
+        if (suiteType === "query" && queryString) {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          (testSuiteToCreate as any).queryString = queryString;
+        }
 
         const createdTestSuite = await testPlanApi.createTestSuite(testSuiteToCreate, project, planId);
 
