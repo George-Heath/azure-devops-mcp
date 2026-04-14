@@ -3,7 +3,10 @@
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebApi } from "azure-devops-node-api";
+import * as fs from "fs";
+import * as path from "path";
 import { SuiteExpand, TestPlanCreateParams, TestSuiteCreateParams, TestSuiteType } from "azure-devops-node-api/interfaces/TestPlanInterfaces.js";
+import { RunCreateModel, RunUpdateModel, TestCaseResult, TestAttachmentRequestModel } from "azure-devops-node-api/interfaces/TestInterfaces.js";
 import { z } from "zod";
 
 const Test_Plan_Tools = {
@@ -16,6 +19,24 @@ const Test_Plan_Tools = {
   list_test_plans: "testplan_list_test_plans",
   list_test_suites: "testplan_list_test_suites",
   create_test_suite: "testplan_create_test_suite",
+
+  // Test Execution Tools - Phase 1 (Core)
+  get_test_points: "testplan_get_test_points",
+  create_test_run: "testplan_create_test_run",
+  get_test_results: "testplan_get_test_results",
+  update_test_results: "testplan_update_test_results",
+  create_test_result_attachment: "testplan_create_test_result_attachment",
+  update_test_run: "testplan_update_test_run",
+
+  // Test Execution Tools - Phase 2 (Step-Level)
+  get_test_iterations: "testplan_get_test_iterations",
+  update_test_step_results: "testplan_update_test_step_results",
+  create_step_attachment: "testplan_create_step_attachment",
+
+  // Test Execution Tools - Phase 3 (Nice to Have)
+  get_test_run: "testplan_get_test_run",
+  list_test_runs: "testplan_list_test_runs",
+  create_test_run_attachment: "testplan_create_test_run_attachment",
 };
 
 function configureTestPlanTools(server: McpServer, _: () => Promise<string>, connectionProvider: () => Promise<WebApi>) {
@@ -469,6 +490,625 @@ function configureTestPlanTools(server: McpServer, _: () => Promise<string>, con
         const errorMessage = error instanceof Error ? error.message : "Unknown error occurred";
         return {
           content: [{ type: "text", text: `Error listing test suites: ${errorMessage}` }],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  // ============================================================================
+  // TEST EXECUTION TOOLS - Phase 1 (Core)
+  // ============================================================================
+
+  // 1. Get Test Points
+  server.tool(
+    Test_Plan_Tools.get_test_points,
+    "Get test points for a suite. Test points represent the intersection of test case + configuration, and are needed to create test runs.",
+    {
+      project: z.string().describe("Project ID or name"),
+      planId: z.number().describe("Test plan ID"),
+      suiteId: z.number().describe("Test suite ID"),
+      testCaseId: z.string().optional().describe("Filter by test case ID"),
+      configurationId: z.string().optional().describe("Filter by configuration ID"),
+      includePointDetails: z.boolean().default(true).describe("Include full point details"),
+      skip: z.number().optional().describe("Number of points to skip"),
+      top: z.number().optional().describe("Max points to return"),
+    },
+    async ({ project, planId, suiteId, testCaseId, configurationId, includePointDetails, skip, top }) => {
+      try {
+        const connection = await connectionProvider();
+        const testApi = await connection.getTestApi();
+
+        const testPoints = await testApi.getPoints(
+          project,
+          planId,
+          suiteId,
+          undefined, // witFields
+          configurationId,
+          testCaseId,
+          undefined, // testPointIds
+          includePointDetails,
+          skip,
+          top
+        );
+
+        return {
+          content: [{ type: "text", text: JSON.stringify(testPoints, null, 2) }],
+        };
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : "Unknown error occurred";
+        return {
+          content: [{ type: "text", text: `Error getting test points: ${errorMessage}` }],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  // 2. Create Test Run
+  server.tool(
+    Test_Plan_Tools.create_test_run,
+    "Create a new test run for executing test points. This is equivalent to clicking 'Run for web application' in ADO Test Plans.",
+    {
+      project: z.string().describe("Project ID or name"),
+      name: z.string().describe("Test run name"),
+      planId: z.number().describe("Test plan ID"),
+      pointIds: z.array(z.number()).describe("Array of test point IDs to include in run"),
+      comment: z.string().optional().describe("Run comment"),
+      automated: z.boolean().default(false).describe("Is this an automated run"),
+      iteration: z.string().optional().describe("Iteration path"),
+      state: z.enum(["NotStarted", "InProgress", "Waiting"]).default("InProgress").describe("Initial run state"),
+    },
+    async ({ project, name, planId, pointIds, comment, automated, iteration, state }) => {
+      try {
+        const connection = await connectionProvider();
+        const testApi = await connection.getTestApi();
+
+        const runCreateModel: RunCreateModel = {
+          name,
+          plan: { id: planId.toString() },
+          pointIds,
+          configurationIds: [], // Empty array - configurations come from test points
+          comment,
+          automated,
+          iteration,
+          state,
+        };
+
+        const testRun = await testApi.createTestRun(runCreateModel, project);
+
+        return {
+          content: [{ type: "text", text: JSON.stringify(testRun, null, 2) }],
+        };
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : "Unknown error occurred";
+        return {
+          content: [{ type: "text", text: `Error creating test run: ${errorMessage}` }],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  // 3. Get Test Results
+  server.tool(
+    Test_Plan_Tools.get_test_results,
+    "Get test results for a run. Returns result IDs needed for updating outcomes and attaching evidence.",
+    {
+      project: z.string().describe("Project ID or name"),
+      runId: z.number().describe("Test run ID"),
+      detailsToInclude: z.enum(["None", "Iterations", "WorkItems", "SubResults"]).optional().describe("Details to include in results"),
+      skip: z.number().optional().describe("Number to skip"),
+      top: z.number().optional().describe("Max to return"),
+    },
+    async ({ project, runId, detailsToInclude, skip, top }) => {
+      try {
+        const connection = await connectionProvider();
+        const testApi = await connection.getTestApi();
+
+        // Map string to enum value
+        const detailsMap: Record<string, number> = {
+          None: 0,
+          Iterations: 1,
+          WorkItems: 2,
+          SubResults: 4,
+        };
+
+        const details = detailsToInclude ? detailsMap[detailsToInclude] : undefined;
+        const testResults = await testApi.getTestResults(project, runId, details, skip, top);
+
+        return {
+          content: [{ type: "text", text: JSON.stringify(testResults, null, 2) }],
+        };
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : "Unknown error occurred";
+        return {
+          content: [{ type: "text", text: `Error getting test results: ${errorMessage}` }],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  // 4. Update Test Results
+  server.tool(
+    Test_Plan_Tools.update_test_results,
+    "Update test results with outcome, comments, and error messages.",
+    {
+      project: z.string().describe("Project ID or name"),
+      runId: z.number().describe("Test run ID"),
+      results: z
+        .array(
+          z.object({
+            id: z.number().describe("Test result ID"),
+            outcome: z.enum(["Passed", "Failed", "Blocked", "NotExecuted", "Inconclusive", "Timeout", "Aborted", "None"]).describe("Test outcome"),
+            state: z.enum(["Pending", "Queued", "InProgress", "Paused", "Completed"]).optional().describe("Result state"),
+            comment: z.string().optional().describe("Result comment (max 1000 chars)"),
+            errorMessage: z.string().optional().describe("Error message if failed"),
+            failureType: z.enum(["Known Issue", "New Issue", "Regression", "Unknown", "None"]).optional().describe("Failure classification"),
+          })
+        )
+        .describe("Array of results to update"),
+    },
+    async ({ project, runId, results }) => {
+      try {
+        const connection = await connectionProvider();
+        const testApi = await connection.getTestApi();
+
+        // Map outcome strings to enum values
+        const outcomeMap: Record<string, number> = {
+          Unspecified: 0,
+          None: 1,
+          Passed: 2,
+          Failed: 3,
+          Inconclusive: 4,
+          Timeout: 5,
+          Aborted: 6,
+          Blocked: 7,
+          NotExecuted: 8,
+        };
+
+        const resultsToUpdate: TestCaseResult[] = results.map((r) => ({
+          id: r.id,
+          outcome: outcomeMap[r.outcome]?.toString() || r.outcome,
+          state: r.state,
+          comment: r.comment,
+          errorMessage: r.errorMessage,
+          failureType: r.failureType,
+        }));
+
+        const updatedResults = await testApi.updateTestResults(resultsToUpdate, project, runId);
+
+        return {
+          content: [{ type: "text", text: JSON.stringify(updatedResults, null, 2) }],
+        };
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : "Unknown error occurred";
+        return {
+          content: [{ type: "text", text: `Error updating test results: ${errorMessage}` }],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  // 5. Create Test Result Attachment
+  server.tool(
+    Test_Plan_Tools.create_test_result_attachment,
+    "Attach evidence file (e.g., evidence.docx, screenshot) to a test result. Provide either filePath (recommended) or stream (base64).",
+    {
+      project: z.string().describe("Project ID or name"),
+      runId: z.number().describe("Test run ID"),
+      testCaseResultId: z.number().describe("Test case result ID"),
+      fileName: z.string().optional().describe("Name of the attachment file (auto-detected from filePath if not provided)"),
+      filePath: z.string().optional().describe("Absolute path to file on local filesystem. The file will be read and base64 encoded automatically. Preferred over stream parameter."),
+      stream: z.string().optional().describe("Base64 encoded file content. Use filePath instead when possible to avoid context bloat."),
+      comment: z.string().optional().describe("Attachment comment"),
+      attachmentType: z.enum(["GeneralAttachment", "ConsoleLog", "Screenshot"]).default("GeneralAttachment").describe("Type of attachment"),
+    },
+    async ({ project, runId, testCaseResultId, fileName, filePath, stream, comment, attachmentType }) => {
+      try {
+        // Validate: must provide either filePath or stream
+        if (!filePath && !stream) {
+          return {
+            content: [{ type: "text", text: "Error: Must provide either filePath or stream parameter" }],
+            isError: true,
+          };
+        }
+
+        let base64Content = stream;
+        let attachmentFileName = fileName;
+
+        // If filePath provided, read and encode the file
+        if (filePath) {
+          if (!fs.existsSync(filePath)) {
+            return {
+              content: [{ type: "text", text: `Error: File not found: ${filePath}` }],
+              isError: true,
+            };
+          }
+          const fileBuffer = fs.readFileSync(filePath);
+          base64Content = fileBuffer.toString("base64");
+          attachmentFileName = attachmentFileName || path.basename(filePath);
+        }
+
+        if (!attachmentFileName) {
+          return {
+            content: [{ type: "text", text: "Error: fileName is required when using stream parameter" }],
+            isError: true,
+          };
+        }
+
+        const connection = await connectionProvider();
+        const testApi = await connection.getTestApi();
+
+        const attachmentRequest: TestAttachmentRequestModel = {
+          fileName: attachmentFileName,
+          stream: base64Content!, // Guaranteed to be set by either filePath or stream parameter
+          comment,
+          attachmentType,
+        };
+
+        const attachment = await testApi.createTestResultAttachment(attachmentRequest, project, runId, testCaseResultId);
+
+        return {
+          content: [{ type: "text", text: JSON.stringify(attachment, null, 2) }],
+        };
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : "Unknown error occurred";
+        return {
+          content: [{ type: "text", text: `Error creating test result attachment: ${errorMessage}` }],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  // 6. Update Test Run
+  server.tool(
+    Test_Plan_Tools.update_test_run,
+    "Update a test run (e.g., complete it, add comment, change state).",
+    {
+      project: z.string().describe("Project ID or name"),
+      runId: z.number().describe("Test run ID"),
+      state: z.enum(["NotStarted", "InProgress", "Completed", "Aborted", "Waiting"]).optional().describe("New run state"),
+      comment: z.string().optional().describe("Run comment"),
+      name: z.string().optional().describe("Update run name"),
+      errorMessage: z.string().optional().describe("Error message if run failed"),
+    },
+    async ({ project, runId, state, comment, name, errorMessage }) => {
+      try {
+        const connection = await connectionProvider();
+        const testApi = await connection.getTestApi();
+
+        const runUpdateModel: RunUpdateModel = {
+          state,
+          comment,
+          name,
+          errorMessage,
+        };
+
+        const updatedRun = await testApi.updateTestRun(runUpdateModel, project, runId);
+
+        return {
+          content: [{ type: "text", text: JSON.stringify(updatedRun, null, 2) }],
+        };
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : "Unknown error occurred";
+        return {
+          content: [{ type: "text", text: `Error updating test run: ${errorMessage}` }],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  // ============================================================================
+  // TEST EXECUTION TOOLS - Phase 2 (Step-Level)
+  // ============================================================================
+
+  // 7. Get Test Iterations
+  server.tool(
+    Test_Plan_Tools.get_test_iterations,
+    "Get test iterations for a result, including step-by-step action results with actionPath values needed for step updates.",
+    {
+      project: z.string().describe("Project ID or name"),
+      runId: z.number().describe("Test run ID"),
+      testCaseResultId: z.number().describe("Test case result ID"),
+      includeActionResults: z.boolean().default(true).describe("Include step-by-step action results"),
+    },
+    async ({ project, runId, testCaseResultId, includeActionResults }) => {
+      try {
+        const connection = await connectionProvider();
+        const testApi = await connection.getTestApi();
+
+        const iterations = await testApi.getTestIterations(project, runId, testCaseResultId, includeActionResults);
+
+        return {
+          content: [{ type: "text", text: JSON.stringify(iterations, null, 2) }],
+        };
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : "Unknown error occurred";
+        return {
+          content: [{ type: "text", text: `Error getting test iterations: ${errorMessage}` }],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  // 8. Update Test Step Results
+  server.tool(
+    Test_Plan_Tools.update_test_step_results,
+    "Update individual test step outcomes with comments. Uses iterationDetails to set step-level results.",
+    {
+      project: z.string().describe("Project ID or name"),
+      runId: z.number().describe("Test run ID"),
+      testCaseResultId: z.number().describe("Test case result ID"),
+      iterationId: z.number().default(1).describe("Iteration ID (usually 1 for manual tests)"),
+      stepResults: z
+        .array(
+          z.object({
+            actionPath: z.string().describe("Hex step path (e.g., '00000002' for step 1)"),
+            stepIdentifier: z.string().describe("Step ID (e.g., '1' or '2;1' for shared steps)"),
+            outcome: z.enum(["Passed", "Failed", "Blocked", "NotExecuted", "Inconclusive", "None"]).describe("Step outcome"),
+            comment: z.string().optional().describe("Step comment"),
+            errorMessage: z.string().optional().describe("Error message for failed step"),
+          })
+        )
+        .describe("Array of step results to update"),
+    },
+    async ({ project, runId, testCaseResultId, iterationId, stepResults }) => {
+      try {
+        const connection = await connectionProvider();
+        const testApi = await connection.getTestApi();
+
+        // Build the result with iterationDetails containing actionResults
+        const resultsToUpdate: TestCaseResult[] = [
+          {
+            id: testCaseResultId,
+            iterationDetails: [
+              {
+                id: iterationId,
+                actionResults: stepResults.map((step) => ({
+                  actionPath: step.actionPath,
+                  stepIdentifier: step.stepIdentifier,
+                  outcome: step.outcome,
+                  comment: step.comment,
+                  errorMessage: step.errorMessage,
+                })),
+              },
+            ],
+          },
+        ];
+
+        const updatedResults = await testApi.updateTestResults(resultsToUpdate, project, runId);
+
+        return {
+          content: [{ type: "text", text: JSON.stringify(updatedResults, null, 2) }],
+        };
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : "Unknown error occurred";
+        return {
+          content: [{ type: "text", text: `Error updating test step results: ${errorMessage}` }],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  // 9. Create Step Attachment
+  server.tool(
+    Test_Plan_Tools.create_step_attachment,
+    "Attach a screenshot or file to a specific test step. Provide either filePath (recommended) or stream (base64).",
+    {
+      project: z.string().describe("Project ID or name"),
+      runId: z.number().describe("Test run ID"),
+      testCaseResultId: z.number().describe("Test case result ID"),
+      iterationId: z.number().default(1).describe("Iteration ID"),
+      actionPath: z.string().optional().describe("Hex step path to attach to specific step (e.g., '00000002')"),
+      fileName: z.string().optional().describe("Attachment filename (auto-detected from filePath if not provided)"),
+      filePath: z.string().optional().describe("Absolute path to file on local filesystem. The file will be read and base64 encoded automatically. Preferred over stream parameter."),
+      stream: z.string().optional().describe("Base64 encoded file content. Use filePath instead when possible to avoid context bloat."),
+      comment: z.string().optional().describe("Attachment comment"),
+    },
+    async ({ project, runId, testCaseResultId, iterationId, actionPath, fileName, filePath, stream, comment }) => {
+      try {
+        // Validate: must provide either filePath or stream
+        if (!filePath && !stream) {
+          return {
+            content: [{ type: "text", text: "Error: Must provide either filePath or stream parameter" }],
+            isError: true,
+          };
+        }
+
+        let base64Content = stream;
+        let attachmentFileName = fileName;
+
+        // If filePath provided, read and encode the file
+        if (filePath) {
+          if (!fs.existsSync(filePath)) {
+            return {
+              content: [{ type: "text", text: `Error: File not found: ${filePath}` }],
+              isError: true,
+            };
+          }
+          const fileBuffer = fs.readFileSync(filePath);
+          base64Content = fileBuffer.toString("base64");
+          attachmentFileName = attachmentFileName || path.basename(filePath);
+        }
+
+        if (!attachmentFileName) {
+          return {
+            content: [{ type: "text", text: "Error: fileName is required when using stream parameter" }],
+            isError: true,
+          };
+        }
+
+        const connection = await connectionProvider();
+        const testApi = await connection.getTestApi();
+
+        const attachmentRequest: TestAttachmentRequestModel = {
+          fileName: attachmentFileName,
+          stream: base64Content!, // Guaranteed to be set by either filePath or stream parameter
+          comment,
+        };
+
+        const attachment = await testApi.createTestIterationResultAttachment(attachmentRequest, project, runId, testCaseResultId, iterationId, actionPath);
+
+        return {
+          content: [{ type: "text", text: JSON.stringify(attachment, null, 2) }],
+        };
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : "Unknown error occurred";
+        return {
+          content: [{ type: "text", text: `Error creating step attachment: ${errorMessage}` }],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  // ============================================================================
+  // TEST EXECUTION TOOLS - Phase 3 (Nice to Have)
+  // ============================================================================
+
+  // 10. Get Test Run
+  server.tool(
+    Test_Plan_Tools.get_test_run,
+    "Get details of a test run by ID.",
+    {
+      project: z.string().describe("Project ID or name"),
+      runId: z.number().describe("Test run ID"),
+      includeDetails: z.boolean().default(true).describe("Include run statistics and details"),
+    },
+    async ({ project, runId, includeDetails }) => {
+      try {
+        const connection = await connectionProvider();
+        const testApi = await connection.getTestApi();
+
+        const testRun = await testApi.getTestRunById(project, runId, includeDetails);
+
+        return {
+          content: [{ type: "text", text: JSON.stringify(testRun, null, 2) }],
+        };
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : "Unknown error occurred";
+        return {
+          content: [{ type: "text", text: `Error getting test run: ${errorMessage}` }],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  // 11. List Test Runs
+  server.tool(
+    Test_Plan_Tools.list_test_runs,
+    "List test runs for a project, optionally filtered by plan.",
+    {
+      project: z.string().describe("Project ID or name"),
+      planId: z.number().optional().describe("Filter by test plan ID"),
+      automated: z.boolean().optional().describe("Filter by automated/manual"),
+      includeRunDetails: z.boolean().default(true).describe("Include full run details"),
+      skip: z.number().optional().describe("Number to skip"),
+      top: z.number().default(100).describe("Max to return"),
+    },
+    async ({ project, planId, automated, includeRunDetails, skip, top }) => {
+      try {
+        const connection = await connectionProvider();
+        const testApi = await connection.getTestApi();
+
+        const testRuns = await testApi.getTestRuns(
+          project,
+          undefined, // buildUri
+          undefined, // owner
+          undefined, // tmiRunId
+          planId,
+          includeRunDetails,
+          automated,
+          skip,
+          top
+        );
+
+        return {
+          content: [{ type: "text", text: JSON.stringify(testRuns, null, 2) }],
+        };
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : "Unknown error occurred";
+        return {
+          content: [{ type: "text", text: `Error listing test runs: ${errorMessage}` }],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  // 12. Create Test Run Attachment
+  server.tool(
+    Test_Plan_Tools.create_test_run_attachment,
+    "Attach file to the overall test run (not specific result). Provide either filePath (recommended) or stream (base64).",
+    {
+      project: z.string().describe("Project ID or name"),
+      runId: z.number().describe("Test run ID"),
+      fileName: z.string().optional().describe("Name of the attachment file (auto-detected from filePath if not provided)"),
+      filePath: z.string().optional().describe("Absolute path to file on local filesystem. The file will be read and base64 encoded automatically. Preferred over stream parameter."),
+      stream: z.string().optional().describe("Base64 encoded file content. Use filePath instead when possible to avoid context bloat."),
+      comment: z.string().optional().describe("Attachment comment"),
+      attachmentType: z.enum(["GeneralAttachment", "ConsoleLog"]).default("GeneralAttachment").describe("Type of attachment"),
+    },
+    async ({ project, runId, fileName, filePath, stream, comment, attachmentType }) => {
+      try {
+        // Validate: must provide either filePath or stream
+        if (!filePath && !stream) {
+          return {
+            content: [{ type: "text", text: "Error: Must provide either filePath or stream parameter" }],
+            isError: true,
+          };
+        }
+
+        let base64Content = stream;
+        let attachmentFileName = fileName;
+
+        // If filePath provided, read and encode the file
+        if (filePath) {
+          if (!fs.existsSync(filePath)) {
+            return {
+              content: [{ type: "text", text: `Error: File not found: ${filePath}` }],
+              isError: true,
+            };
+          }
+          const fileBuffer = fs.readFileSync(filePath);
+          base64Content = fileBuffer.toString("base64");
+          attachmentFileName = attachmentFileName || path.basename(filePath);
+        }
+
+        if (!attachmentFileName) {
+          return {
+            content: [{ type: "text", text: "Error: fileName is required when using stream parameter" }],
+            isError: true,
+          };
+        }
+
+        const connection = await connectionProvider();
+        const testApi = await connection.getTestApi();
+
+        const attachmentRequest: TestAttachmentRequestModel = {
+          fileName: attachmentFileName,
+          stream: base64Content!, // Guaranteed to be set by either filePath or stream parameter
+          comment,
+          attachmentType,
+        };
+
+        const attachment = await testApi.createTestRunAttachment(attachmentRequest, project, runId);
+
+        return {
+          content: [{ type: "text", text: JSON.stringify(attachment, null, 2) }],
+        };
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : "Unknown error occurred";
+        return {
+          content: [{ type: "text", text: `Error creating test run attachment: ${errorMessage}` }],
           isError: true,
         };
       }
