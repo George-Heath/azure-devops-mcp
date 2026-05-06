@@ -5,6 +5,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebApi } from "azure-devops-node-api";
 import { WorkItemExpand, WorkItemRelation } from "azure-devops-node-api/interfaces/WorkItemTrackingInterfaces.js";
 import { QueryExpand } from "azure-devops-node-api/interfaces/WorkItemTrackingInterfaces.js";
+import { createWriteStream, statSync } from "node:fs";
+import { pipeline } from "node:stream/promises";
 import { z } from "zod";
 import { batchApiVersion, markdownCommentsApiVersion, getEnumKeys, safeEnumConvert, encodeFormattedValue } from "../utils.js";
 
@@ -14,6 +16,7 @@ const WORKITEM_TOOLS = {
   list_backlog_work_items: "wit_list_backlog_work_items",
   get_work_item: "wit_get_work_item",
   get_work_items_batch_by_ids: "wit_get_work_items_batch_by_ids",
+  download_work_item_attachment: "wit_download_work_item_attachment",
   update_work_item: "wit_update_work_item",
   create_work_item: "wit_create_work_item",
   list_work_item_comments: "wit_list_work_item_comments",
@@ -202,6 +205,37 @@ function configureWorkItemTools(server: McpServer, tokenProvider: () => Promise<
         const errorMessage = error instanceof Error ? error.message : "Unknown error occurred";
         return {
           content: [{ type: "text", text: `Error retrieving work items batch: ${errorMessage}` }],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  server.tool(
+    WORKITEM_TOOLS.download_work_item_attachment,
+    "Download a work-item attachment binary to a local path. Pass the attachment GUID (extracted from a work item's relations of type AttachedFile, e.g. https://dev.azure.com/{org}/_apis/wit/attachments/{id}) and an absolute output path. The attachment is streamed to disk and the resulting file path, name, and byte count are returned. Use this for SharePoint .xlsx and other binary attachments that wit_get_work_item does not surface inline.",
+    {
+      project: z.string().describe("The name or ID of the Azure DevOps project."),
+      attachmentId: z.string().describe("The attachment GUID (last path segment of the AttachedFile relation URL)."),
+      outputPath: z.string().describe("Absolute path where the downloaded file should be written. The parent directory must exist."),
+      fileName: z.string().optional().describe("Optional original file name. Surfaced in the response and used by ADO to set the Content-Disposition header."),
+    },
+    async ({ project, attachmentId, outputPath, fileName }) => {
+      try {
+        const connection = await connectionProvider();
+        const workItemApi = await connection.getWorkItemTrackingApi();
+        const readableStream = await workItemApi.getAttachmentContent(attachmentId, fileName, project, true);
+        const writeStream = createWriteStream(outputPath);
+        await pipeline(readableStream, writeStream);
+        const stats = statSync(outputPath);
+
+        return {
+          content: [{ type: "text", text: JSON.stringify({ path: outputPath, fileName: fileName ?? null, sizeBytes: stats.size }, null, 2) }],
+        };
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : "Unknown error occurred";
+        return {
+          content: [{ type: "text", text: `Error downloading attachment: ${errorMessage}` }],
           isError: true,
         };
       }
