@@ -8,6 +8,7 @@ import * as path from "path";
 import { SuiteExpand, TestPlanCreateParams, TestSuiteCreateParams, TestSuiteType } from "azure-devops-node-api/interfaces/TestPlanInterfaces.js";
 import { RunCreateModel, RunUpdateModel, TestCaseResult, TestAttachmentRequestModel } from "azure-devops-node-api/interfaces/TestInterfaces.js";
 import { z } from "zod";
+import { apiVersion } from "../utils.js";
 
 const Test_Plan_Tools = {
   create_test_plan: "testplan_create_test_plan",
@@ -39,7 +40,7 @@ const Test_Plan_Tools = {
   create_test_run_attachment: "testplan_create_test_run_attachment",
 };
 
-function configureTestPlanTools(server: McpServer, _: () => Promise<string>, connectionProvider: () => Promise<WebApi>) {
+function configureTestPlanTools(server: McpServer, tokenProvider: () => Promise<string>, connectionProvider: () => Promise<WebApi>, userAgentProvider?: () => string) {
   server.tool(
     Test_Plan_Tools.list_test_plans,
     "Retrieve a paginated list of test plans from an Azure DevOps project. Allows filtering for active plans and toggling detailed information.",
@@ -51,14 +52,45 @@ function configureTestPlanTools(server: McpServer, _: () => Promise<string>, con
     },
     async ({ project, filterActivePlans, includePlanDetails, continuationToken }) => {
       try {
-        const owner = ""; //making owner an empty string untill we can figure out how to get owner id
         const connection = await connectionProvider();
-        const testPlanApi = await connection.getTestPlanApi();
+        const accessToken = await tokenProvider();
+        const params = new URLSearchParams({ "api-version": apiVersion });
+        if (filterActivePlans) params.append("filterActivePlans", "true");
+        if (includePlanDetails) params.append("includePlanDetails", "true");
+        if (continuationToken) params.append("continuationToken", continuationToken);
+        const url = `${connection.serverUrl}/${encodeURIComponent(project)}/_apis/testplan/Plans?${params.toString()}`;
+        const headers: Record<string, string> = {
+          Authorization: `Bearer ${accessToken}`,
+        };
 
-        const testPlans = await testPlanApi.getTestPlans(project, owner, continuationToken, includePlanDetails, filterActivePlans);
+        const userAgent = userAgentProvider?.();
+        if (userAgent) {
+          headers["User-Agent"] = userAgent;
+        }
+
+        const response = await fetch(url, {
+          method: "GET",
+          headers,
+        });
+
+        if (!response.ok) {
+          const errorText = await response.text();
+          throw new Error(`Failed to list test plans (${response.status}): ${errorText}`);
+        }
+
+        const body = await response.json();
+        const testPlans = body.value ?? [];
+        const nextToken = response.headers.get("x-ms-continuationtoken") ?? undefined;
+
+        const result: { testPlans: typeof testPlans; continuationToken?: string } = {
+          testPlans: testPlans,
+        };
+        if (nextToken) {
+          result.continuationToken = nextToken;
+        }
 
         return {
-          content: [{ type: "text", text: JSON.stringify(testPlans, null, 2) }],
+          content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
         };
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : "Unknown error occurred";
@@ -116,8 +148,8 @@ function configureTestPlanTools(server: McpServer, _: () => Promise<string>, con
     "Creates a new test suite in a test plan. Supports static, requirement-based, and query-based suite types.",
     {
       project: z.string().describe("Project ID or project name"),
-      planId: z.number().describe("ID of the test plan that contains the suites"),
-      parentSuiteId: z.number().describe("ID of the parent suite under which the new suite will be created, if not given by user this can be id of a root suite of the test plan"),
+      planId: z.coerce.number().min(1).describe("ID of the test plan that contains the suites"),
+      parentSuiteId: z.coerce.number().min(1).describe("ID of the parent suite under which the new suite will be created, if not given by user this can be id of a root suite of the test plan"),
       name: z
         .string()
         .optional()
@@ -137,66 +169,89 @@ function configureTestPlanTools(server: McpServer, _: () => Promise<string>, con
       queryString: z.string().optional().describe("The work item query string for query-based suites. Required when suiteType is 'query'."),
     },
     async ({ project, planId, parentSuiteId, name, suiteType, requirementId, queryString }) => {
-      try {
-        // Validate required fields based on suite type
-        if (suiteType === "requirement" && !requirementId) {
-          return {
-            content: [{ type: "text", text: "Error: requirementId is required when suiteType is 'requirement'" }],
-            isError: true,
-          };
-        }
-        if (suiteType === "query" && !queryString) {
-          return {
-            content: [{ type: "text", text: "Error: queryString is required when suiteType is 'query'" }],
-            isError: true,
-          };
-        }
-        if (suiteType === "static" && !name) {
-          return {
-            content: [{ type: "text", text: "Error: name is required when suiteType is 'static'" }],
-            isError: true,
-          };
-        }
-
-        const connection = await connectionProvider();
-        const testPlanApi = await connection.getTestPlanApi();
-
-        // Map suite type string to API enum value
-        // API values: 1 = DynamicTestSuite (query), 2 = StaticTestSuite, 3 = RequirementTestSuite
-        const suiteTypeMap: Record<string, TestSuiteType> = {
-          query: TestSuiteType.DynamicTestSuite,
-          static: TestSuiteType.StaticTestSuite,
-          requirement: TestSuiteType.RequirementTestSuite,
-        };
-
-        const testSuiteToCreate: TestSuiteCreateParams = {
-          name: name || "",
-          parentSuite: {
-            id: parentSuiteId,
-            name: "",
-          },
-          suiteType: suiteTypeMap[suiteType],
-          requirementId: suiteType === "requirement" ? requirementId : undefined,
-        };
-
-        // Add queryString for query-based suites
-        if (suiteType === "query" && queryString) {
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          (testSuiteToCreate as any).queryString = queryString;
-        }
-
-        const createdTestSuite = await testPlanApi.createTestSuite(testSuiteToCreate, project, planId);
-
+      // Validate required fields based on suite type
+      if (suiteType === "requirement" && !requirementId) {
         return {
-          content: [{ type: "text", text: JSON.stringify(createdTestSuite, null, 2) }],
-        };
-      } catch (error) {
-        const errorMessage = error instanceof Error ? error.message : "Unknown error occurred";
-        return {
-          content: [{ type: "text", text: `Error creating test suite: ${errorMessage}` }],
+          content: [{ type: "text", text: "Error: requirementId is required when suiteType is 'requirement'" }],
           isError: true,
         };
       }
+      if (suiteType === "query" && !queryString) {
+        return {
+          content: [{ type: "text", text: "Error: queryString is required when suiteType is 'query'" }],
+          isError: true,
+        };
+      }
+      if (suiteType === "static" && !name) {
+        return {
+          content: [{ type: "text", text: "Error: name is required when suiteType is 'static'" }],
+          isError: true,
+        };
+      }
+
+      const maxRetries = 5;
+      const baseDelay = 500; // milliseconds
+
+      for (let attempt = 0; attempt <= maxRetries; attempt++) {
+        try {
+          const connection = await connectionProvider();
+          const testPlanApi = await connection.getTestPlanApi();
+
+          // Map suite type string to API enum value
+          // API values: 1 = DynamicTestSuite (query), 2 = StaticTestSuite, 3 = RequirementTestSuite
+          const suiteTypeMap: Record<string, TestSuiteType> = {
+            query: TestSuiteType.DynamicTestSuite,
+            static: TestSuiteType.StaticTestSuite,
+            requirement: TestSuiteType.RequirementTestSuite,
+          };
+
+          const testSuiteToCreate: TestSuiteCreateParams = {
+            name: name || "",
+            parentSuite: {
+              id: parentSuiteId,
+              name: "",
+            },
+            suiteType: suiteTypeMap[suiteType],
+            requirementId: suiteType === "requirement" ? requirementId : undefined,
+          };
+
+          // Add queryString for query-based suites
+          if (suiteType === "query" && queryString) {
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            (testSuiteToCreate as any).queryString = queryString;
+          }
+
+          const createdTestSuite = await testPlanApi.createTestSuite(testSuiteToCreate, project, planId);
+
+          return {
+            content: [{ type: "text", text: JSON.stringify(createdTestSuite, null, 2) }],
+          };
+        } catch (error) {
+          const errorMessage = error instanceof Error ? error.message : "Unknown error occurred";
+
+          // Check if it's a concurrency conflict error
+          const isConcurrencyError = errorMessage.includes("TF26071") || errorMessage.includes("got update") || errorMessage.includes("changed by someone else");
+
+          // If it's a concurrency error and we have retries left, wait and retry
+          if (isConcurrencyError && attempt < maxRetries) {
+            const delay = baseDelay * Math.pow(2, attempt) + Math.random() * 200; // Exponential backoff with jitter
+            await new Promise((resolve) => setTimeout(resolve, delay));
+            continue; // Retry
+          }
+
+          // If not a concurrency error or out of retries, return error
+          return {
+            content: [{ type: "text", text: `Error creating test suite: ${errorMessage}` }],
+            isError: true,
+          };
+        }
+      }
+
+      // This should never be reached, but TypeScript requires a return value
+      return {
+        content: [{ type: "text", text: "Error creating test suite: Maximum retries exceeded" }],
+        isError: true,
+      };
     }
   );
 
@@ -205,8 +260,8 @@ function configureTestPlanTools(server: McpServer, _: () => Promise<string>, con
     "Adds existing test cases to a test suite.",
     {
       project: z.string().describe("The unique identifier (ID or name) of the Azure DevOps project."),
-      planId: z.number().describe("The ID of the test plan."),
-      suiteId: z.number().describe("The ID of the test suite."),
+      planId: z.coerce.number().min(1).describe("The ID of the test plan."),
+      suiteId: z.coerce.number().min(1).describe("The ID of the test suite."),
       testCaseIds: z.string().or(z.array(z.string())).describe("The ID(s) of the test case(s) to add. "),
     },
     async ({ project, planId, suiteId, testCaseIds }) => {
@@ -244,10 +299,10 @@ function configureTestPlanTools(server: McpServer, _: () => Promise<string>, con
         .describe(
           "The steps to reproduce the test case. Make sure to format each step as '1. Step one|Expected result one\n2. Step two|Expected result two. USE '|' as the delimiter between step and expected result. DO NOT use '|' in the description of the step or expected result."
         ),
-      priority: z.number().optional().describe("The priority of the test case."),
+      priority: z.coerce.number().optional().describe("The priority of the test case."),
       areaPath: z.string().optional().describe("The area path for the test case."),
       iterationPath: z.string().optional().describe("The iteration path for the test case."),
-      testsWorkItemId: z.number().optional().describe("Optional work item id that will be set as a Microsoft.VSTS.Common.TestedBy-Reverse link to the test case."),
+      testsWorkItemId: z.coerce.number().min(1).optional().describe("Optional work item id that will be set as a Microsoft.VSTS.Common.TestedBy-Reverse link to the test case."),
     },
     async ({ project, title, steps, priority, areaPath, iterationPath, testsWorkItemId }) => {
       try {
@@ -330,7 +385,7 @@ function configureTestPlanTools(server: McpServer, _: () => Promise<string>, con
     Test_Plan_Tools.update_test_case_steps,
     "Update an existing test case work item.",
     {
-      id: z.number().describe("The ID of the test case work item to update."),
+      id: z.coerce.number().min(1).describe("The ID of the test case work item to update."),
       steps: z
         .string()
         .describe(
@@ -378,17 +433,49 @@ function configureTestPlanTools(server: McpServer, _: () => Promise<string>, con
     "Gets a list of test cases in the test plan.",
     {
       project: z.string().describe("The unique identifier (ID or name) of the Azure DevOps project."),
-      planid: z.number().describe("The ID of the test plan."),
-      suiteid: z.number().describe("The ID of the test suite."),
+      planid: z.coerce.number().min(1).describe("The ID of the test plan."),
+      suiteid: z.coerce.number().min(1).describe("The ID of the test suite."),
+      continuationToken: z.string().optional().describe("Token to continue fetching test cases from a previous request."),
     },
-    async ({ project, planid, suiteid }) => {
+    async ({ project, planid, suiteid, continuationToken }) => {
       try {
         const connection = await connectionProvider();
-        const coreApi = await connection.getTestPlanApi();
-        const testcases = await coreApi.getTestCaseList(project, planid, suiteid);
+        const accessToken = await tokenProvider();
+        const params = new URLSearchParams({ "api-version": "7.2-preview.3" });
+        if (continuationToken) params.append("continuationToken", continuationToken);
+        const url = `${connection.serverUrl}/${encodeURIComponent(project)}/_apis/testplan/Plans/${planid}/Suites/${suiteid}/TestCase?${params.toString()}`;
+        const headers: Record<string, string> = {
+          Authorization: `Bearer ${accessToken}`,
+        };
+
+        const userAgent = userAgentProvider?.();
+        if (userAgent) {
+          headers["User-Agent"] = userAgent;
+        }
+
+        const response = await fetch(url, {
+          method: "GET",
+          headers,
+        });
+
+        if (!response.ok) {
+          const errorText = await response.text();
+          throw new Error(`Failed to list test cases (${response.status}): ${errorText}`);
+        }
+
+        const body = await response.json();
+        const testcases = body.value ?? [];
+        const nextToken = response.headers.get("x-ms-continuationtoken") ?? undefined;
+
+        const result: { testCases: typeof testcases; continuationToken?: string } = {
+          testCases: testcases,
+        };
+        if (nextToken) {
+          result.continuationToken = nextToken;
+        }
 
         return {
-          content: [{ type: "text", text: JSON.stringify(testcases, null, 2) }],
+          content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
         };
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : "Unknown error occurred";
@@ -402,19 +489,58 @@ function configureTestPlanTools(server: McpServer, _: () => Promise<string>, con
 
   server.tool(
     Test_Plan_Tools.test_results_from_build_id,
-    "Gets a list of test results for a given project and build ID.",
+    "Gets a list of test results for a given project and build ID. Can filter by test outcome (e.g. Failed, Passed, Aborted). Returns test case titles, error messages, stack traces, and outcomes. Efficiently handles builds with large numbers of test runs.",
     {
       project: z.string().describe("The unique identifier (ID or name) of the Azure DevOps project."),
-      buildid: z.number().describe("The ID of the build."),
+      buildid: z.coerce.number().min(1).describe("The ID of the build."),
+      outcomes: z.array(z.string()).optional().describe("Filter results by test outcome, e.g. ['Failed', 'Passed', 'Aborted']."),
     },
-    async ({ project, buildid }) => {
+    async ({ project, buildid, outcomes }) => {
       try {
         const connection = await connectionProvider();
-        const coreApi = await connection.getTestResultsApi();
-        const testResults = await coreApi.getTestResultDetailsForBuild(project, buildid);
+        const testResultsApi = await connection.getTestResultsApi();
+
+        // Build filter expression for outcomes if specified
+        const outcomeFilter = outcomes?.map((o) => `Outcome eq '${o}'`).join(" or ");
+
+        // Fetch test result details for the build in a single API call
+        // This is more efficient than getTestRuns + getTestResults per run,
+        // especially for builds with many test runs (e.g., cloud testing with one run per test case)
+        const testResultDetails = await testResultsApi.getTestResultDetailsForBuild(
+          project,
+          buildid,
+          undefined, // publishContext
+          undefined, // groupBy
+          outcomeFilter, // filter by outcome
+          undefined, // orderby
+          true // shouldIncludeResults - get individual test results, not just aggregates
+        );
+
+        // Extract individual test results from the grouped response
+        const allResults: any[] = [];
+        if (testResultDetails.resultsForGroup) {
+          for (const group of testResultDetails.resultsForGroup) {
+            if (group.results) {
+              allResults.push(...group.results);
+            }
+          }
+        }
+
+        // Format results to extract useful fields
+        const formattedResults = allResults.map((r) => ({
+          id: r.id,
+          testCaseTitle: r.testCaseTitle,
+          outcome: r.outcome,
+          errorMessage: r.errorMessage,
+          stackTrace: r.stackTrace,
+          automatedTestName: r.automatedTestName,
+          automatedTestStorage: r.automatedTestStorage,
+          durationInMs: r.durationInMs,
+          runId: r.testRun?.id,
+        }));
 
         return {
-          content: [{ type: "text", text: JSON.stringify(testResults, null, 2) }],
+          content: [{ type: "text", text: JSON.stringify(formattedResults, null, 2) }],
         };
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : "Unknown error occurred";
@@ -431,16 +557,38 @@ function configureTestPlanTools(server: McpServer, _: () => Promise<string>, con
     "Retrieve a paginated list of test suites from an Azure DevOps project and Test Plan Id.",
     {
       project: z.string().describe("The unique identifier (ID or name) of the Azure DevOps project."),
-      planId: z.number().describe("The ID of the test plan."),
+      planId: z.coerce.number().min(1).describe("The ID of the test plan."),
       continuationToken: z.string().optional().describe("Token to continue fetching test plans from a previous request."),
     },
     async ({ project, planId, continuationToken }) => {
       try {
         const connection = await connectionProvider();
-        const testPlanApi = await connection.getTestPlanApi();
-        const expand: SuiteExpand = SuiteExpand.Children;
+        const accessToken = await tokenProvider();
+        const params = new URLSearchParams({ "api-version": apiVersion, "expand": "children" });
+        if (continuationToken) params.append("continuationToken", continuationToken);
+        const url = `${connection.serverUrl}/${encodeURIComponent(project)}/_apis/testplan/Plans/${planId}/Suites?${params.toString()}`;
+        const headers: Record<string, string> = {
+          Authorization: `Bearer ${accessToken}`,
+        };
 
-        const testSuites = await testPlanApi.getTestSuitesForPlan(project, planId, expand, continuationToken);
+        const userAgent = userAgentProvider?.();
+        if (userAgent) {
+          headers["User-Agent"] = userAgent;
+        }
+
+        const response = await fetch(url, {
+          method: "GET",
+          headers,
+        });
+
+        if (!response.ok) {
+          const errorText = await response.text();
+          throw new Error(`Failed to list test suites (${response.status}): ${errorText}`);
+        }
+
+        const body = await response.json();
+        const testSuites = body.value ?? [];
+        const nextToken = response.headers.get("x-ms-continuationtoken") ?? undefined;
 
         // The API returns a flat list where the root suite is first, followed by all nested suites
         // We need to build a proper hierarchy by creating a map and assembling the tree
@@ -481,7 +629,14 @@ function configureTestPlanTools(server: McpServer, _: () => Promise<string>, con
           return cleaned;
         };
 
-        const result = roots.map((root: any) => cleanSuite(root));
+        const cleanedSuites = roots.map((root: any) => cleanSuite(root));
+
+        const result: { testSuites: typeof cleanedSuites; continuationToken?: string } = {
+          testSuites: cleanedSuites,
+        };
+        if (nextToken) {
+          result.continuationToken = nextToken;
+        }
 
         return {
           content: [{ type: "text", text: JSON.stringify(result, null, 2) }],

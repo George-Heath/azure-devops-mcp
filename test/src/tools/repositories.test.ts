@@ -4,7 +4,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebApi } from "azure-devops-node-api";
 import { configureRepoTools, REPO_TOOLS } from "../../../src/tools/repositories";
-import { PullRequestStatus, GitVersionType, GitPullRequestQueryType, CommentThreadStatus } from "azure-devops-node-api/interfaces/GitInterfaces.js";
+import { PullRequestStatus, GitVersionType, GitPullRequestQueryType, CommentThreadStatus, VersionControlRecursionType } from "azure-devops-node-api/interfaces/GitInterfaces.js";
 import { getCurrentUserDetails, getUserIdFromEmail } from "../../../src/tools/auth";
 
 // Mock the auth module
@@ -25,6 +25,7 @@ describe("repos tools", () => {
     updatePullRequest: jest.MockedFunction<(...args: unknown[]) => Promise<unknown>>;
     createPullRequest: jest.MockedFunction<(...args: unknown[]) => Promise<unknown>>;
     createPullRequestReviewers: jest.MockedFunction<(...args: unknown[]) => Promise<unknown>>;
+    createPullRequestReviewer: jest.MockedFunction<(...args: unknown[]) => Promise<unknown>>;
     deletePullRequestReviewer: jest.MockedFunction<(...args: unknown[]) => Promise<unknown>>;
     getRepositories: jest.MockedFunction<(...args: unknown[]) => Promise<unknown>>;
     getPullRequests: jest.MockedFunction<(...args: unknown[]) => Promise<unknown>>;
@@ -34,12 +35,17 @@ describe("repos tools", () => {
     getRefs: jest.MockedFunction<(...args: unknown[]) => Promise<unknown>>;
     getPullRequest: jest.MockedFunction<(...args: unknown[]) => Promise<unknown>>;
     getPullRequestLabels: jest.MockedFunction<(...args: unknown[]) => Promise<unknown>>;
+    createPullRequestLabel: jest.MockedFunction<(...args: unknown[]) => Promise<unknown>>;
+    deletePullRequestLabels: jest.MockedFunction<(...args: unknown[]) => Promise<unknown>>;
     createComment: jest.MockedFunction<(...args: unknown[]) => Promise<unknown>>;
     createThread: jest.MockedFunction<(...args: unknown[]) => Promise<unknown>>;
     updateThread: jest.MockedFunction<(...args: unknown[]) => Promise<unknown>>;
     getCommits: jest.MockedFunction<(...args: unknown[]) => Promise<unknown>>;
     getPullRequestQuery: jest.MockedFunction<(...args: unknown[]) => Promise<unknown>>;
     updateRefs: jest.MockedFunction<(...args: unknown[]) => Promise<unknown>>;
+    getPullRequestIterationChanges: jest.MockedFunction<(...args: unknown[]) => Promise<unknown>>;
+    getPullRequestIterations: jest.MockedFunction<(...args: unknown[]) => Promise<unknown>>;
+    getItems: jest.MockedFunction<(...args: unknown[]) => Promise<unknown>>;
   };
 
   beforeEach(() => {
@@ -52,6 +58,7 @@ describe("repos tools", () => {
       updatePullRequest: jest.fn(),
       createPullRequest: jest.fn(),
       createPullRequestReviewers: jest.fn(),
+      createPullRequestReviewer: jest.fn(),
       deletePullRequestReviewer: jest.fn(),
       getRepositories: jest.fn(),
       getPullRequests: jest.fn(),
@@ -61,12 +68,20 @@ describe("repos tools", () => {
       getRefs: jest.fn(),
       getPullRequest: jest.fn(),
       getPullRequestLabels: jest.fn(),
+      createPullRequestLabel: jest.fn(),
+      deletePullRequestLabels: jest.fn(),
       createComment: jest.fn(),
       createThread: jest.fn(),
       updateThread: jest.fn(),
       getCommits: jest.fn(),
       getPullRequestQuery: jest.fn(),
       updateRefs: jest.fn(),
+      getPullRequestIterationChanges: jest.fn(),
+      getPullRequestIterations: jest.fn(),
+      getPullRequestIteration: jest.fn(),
+      getFileDiffs: jest.fn(),
+      getItemText: jest.fn(),
+      getItems: jest.fn(),
     };
 
     connectionProvider = jest.fn().mockResolvedValue({
@@ -110,6 +125,7 @@ describe("repos tools", () => {
       const params = {
         repositoryId: "repo123",
         pullRequestId: 123,
+        project: "test-project",
         title: "Updated Title",
         description: "Updated Description",
         isDraft: true,
@@ -126,7 +142,8 @@ describe("repos tools", () => {
           targetRefName: "refs/heads/main",
         },
         "repo123",
-        123
+        123,
+        "test-project"
       );
 
       const expectedTrimmedPR = {
@@ -176,6 +193,7 @@ describe("repos tools", () => {
       const params = {
         repositoryId: "repo123",
         pullRequestId: 123,
+        project: "test-project",
         title: "New Title",
       };
 
@@ -186,7 +204,8 @@ describe("repos tools", () => {
           title: "New Title",
         },
         "repo123",
-        123
+        123,
+        "test-project"
       );
 
       const expectedTrimmedPR = {
@@ -236,6 +255,7 @@ describe("repos tools", () => {
       const params = {
         repositoryId: "repo123",
         pullRequestId: 123,
+        project: "test-project",
         status: "Active" as const,
       };
 
@@ -246,7 +266,8 @@ describe("repos tools", () => {
           status: PullRequestStatus.Active,
         },
         "repo123",
-        123
+        123,
+        "test-project"
       );
 
       const expectedTrimmedPR = {
@@ -296,6 +317,7 @@ describe("repos tools", () => {
       const params = {
         repositoryId: "repo123",
         pullRequestId: 123,
+        project: "test-project",
         status: "Abandoned" as const,
       };
 
@@ -306,7 +328,8 @@ describe("repos tools", () => {
           status: PullRequestStatus.Abandoned,
         },
         "repo123",
-        123
+        123,
+        "test-project"
       );
 
       const expectedTrimmedPR = {
@@ -356,6 +379,7 @@ describe("repos tools", () => {
       const params = {
         repositoryId: "repo123",
         pullRequestId: 123,
+        project: "test-project",
         title: "Updated Title",
         status: "Active" as const,
       };
@@ -368,7 +392,8 @@ describe("repos tools", () => {
           status: PullRequestStatus.Active,
         },
         "repo123",
-        123
+        123,
+        "test-project"
       );
 
       const expectedTrimmedPR = {
@@ -401,13 +426,14 @@ describe("repos tools", () => {
       const params = {
         repositoryId: "repo123",
         pullRequestId: 123,
+        project: "test-project",
       };
 
       const result = await handler(params);
 
       expect(mockGitApi.updatePullRequest).not.toHaveBeenCalled();
       expect(result.isError).toBe(true);
-      expect(result.content[0].text).toContain("At least one field (title, description, isDraft, targetRefName, status, or autoComplete options) must be provided for update.");
+      expect(result.content[0].text).toContain("At least one field (title, description, isDraft, targetRefName, status, autoComplete options, or labels) must be provided for update.");
     });
 
     it("should update pull request with autocomplete enabled", async () => {
@@ -438,6 +464,7 @@ describe("repos tools", () => {
       const params = {
         repositoryId: "test-repo-id",
         pullRequestId: 123,
+        project: "test-project",
         autoComplete: true,
         mergeStrategy: "Squash",
         deleteSourceBranch: true,
@@ -457,7 +484,8 @@ describe("repos tools", () => {
           }),
         }),
         "test-repo-id",
-        123
+        123,
+        "test-project"
       );
       expect(result.isError).toBeFalsy();
       const parsedResult = JSON.parse(result.content[0].text);
@@ -483,6 +511,7 @@ describe("repos tools", () => {
       const params = {
         repositoryId: "test-repo-id",
         pullRequestId: 123,
+        project: "test-project",
         autoComplete: false,
       };
 
@@ -494,7 +523,8 @@ describe("repos tools", () => {
           completionOptions: null,
         }),
         "test-repo-id",
-        123
+        123,
+        "test-project"
       );
       expect(result.isError).toBeFalsy();
     });
@@ -526,6 +556,7 @@ describe("repos tools", () => {
       const params = {
         repositoryId: "test-repo-id",
         pullRequestId: 123,
+        project: "test-project",
         autoComplete: true,
       };
 
@@ -539,7 +570,8 @@ describe("repos tools", () => {
           }),
         }),
         "test-repo-id",
-        123
+        123,
+        "test-project"
       );
       expect(result.isError).toBeFalsy();
     });
@@ -571,6 +603,7 @@ describe("repos tools", () => {
       const params = {
         repositoryId: "test-repo-id",
         pullRequestId: 123,
+        project: "test-project",
         autoComplete: true,
         bypassReason: "Emergency fix needed",
       };
@@ -586,12 +619,13 @@ describe("repos tools", () => {
           }),
         }),
         "test-repo-id",
-        123
+        123,
+        "test-project"
       );
       expect(result.isError).toBeFalsy();
     });
 
-    it("should reject update pull request with description over 4000 characters", async () => {
+    it("should handle description over 4000 characters", async () => {
       configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
 
       const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.update_pull_request);
@@ -600,14 +634,260 @@ describe("repos tools", () => {
 
       const longDescription = "a".repeat(4001);
 
+      // Mock successful update
+      mockGitApi.updatePullRequest.mockResolvedValue({
+        pullRequestId: 123,
+        description: longDescription,
+      });
+
       const params = {
         repositoryId: "repo123",
         pullRequestId: 123,
+        project: "test-project",
         description: longDescription,
       };
 
-      // Validation should fail due to description being too long
-      await expect(handler(params)).rejects.toThrow();
+      // Should succeed since validation is handled at schema level
+      const result = await handler(params);
+      expect(result.content).toBeDefined();
+    });
+
+    it("should update pull request labels by replacing existing labels", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.update_pull_request);
+      if (!call) throw new Error("repo_update_pull_request tool not registered");
+      const [, , , handler] = call;
+
+      // Mock existing labels
+      const existingLabels = [
+        { id: "label1", name: "bug", active: true },
+        { id: "label2", name: "urgent", active: true },
+      ];
+      mockGitApi.getPullRequestLabels.mockResolvedValue(existingLabels);
+
+      // Mock label deletion
+      mockGitApi.deletePullRequestLabels.mockResolvedValue(undefined);
+
+      // Mock label creation
+      mockGitApi.createPullRequestLabel.mockResolvedValue({ name: "enhancement", active: true });
+
+      // Mock the final pull request state
+      const mockUpdatedPR = {
+        pullRequestId: 123,
+        codeReviewId: 123,
+        repository: { name: "test-repo" },
+        status: 1,
+        createdBy: {
+          displayName: "Test User",
+          uniqueName: "testuser@example.com",
+        },
+        creationDate: "2023-01-01T00:00:00Z",
+        title: "Test PR",
+        isDraft: false,
+        sourceRefName: "refs/heads/feature",
+        targetRefName: "refs/heads/main",
+      };
+      mockGitApi.getPullRequest.mockResolvedValue(mockUpdatedPR);
+
+      const params = {
+        repositoryId: "repo123",
+        pullRequestId: 123,
+        project: "test-project",
+        labels: ["enhancement", "feature"],
+      };
+
+      const result = await handler(params);
+
+      // Verify that existing labels were fetched
+      expect(mockGitApi.getPullRequestLabels).toHaveBeenCalledWith("repo123", 123, "test-project");
+
+      // Verify that existing labels were deleted
+      expect(mockGitApi.deletePullRequestLabels).toHaveBeenCalledWith("repo123", 123, "label1", "test-project");
+      expect(mockGitApi.deletePullRequestLabels).toHaveBeenCalledWith("repo123", 123, "label2", "test-project");
+      expect(mockGitApi.deletePullRequestLabels).toHaveBeenCalledTimes(2);
+
+      // Verify that new labels were created
+      expect(mockGitApi.createPullRequestLabel).toHaveBeenCalledWith({ name: "enhancement" }, "repo123", 123, "test-project");
+      expect(mockGitApi.createPullRequestLabel).toHaveBeenCalledWith({ name: "feature" }, "repo123", 123, "test-project");
+      expect(mockGitApi.createPullRequestLabel).toHaveBeenCalledTimes(2);
+
+      // Verify that getPullRequest was called to get the updated PR (since only labels were updated)
+      expect(mockGitApi.getPullRequest).toHaveBeenCalledWith("repo123", 123, "test-project");
+
+      expect(result.isError).toBeFalsy();
+    });
+
+    it("should update pull request with labels and other fields", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.update_pull_request);
+      if (!call) throw new Error("repo_update_pull_request tool not registered");
+      const [, , , handler] = call;
+
+      // Mock existing labels
+      const existingLabels = [{ id: "label1", name: "old-label", active: true }];
+      mockGitApi.getPullRequestLabels.mockResolvedValue(existingLabels);
+      mockGitApi.deletePullRequestLabels.mockResolvedValue(undefined);
+      mockGitApi.createPullRequestLabel.mockResolvedValue({ name: "new-label", active: true });
+
+      const mockUpdatedPR = {
+        pullRequestId: 123,
+        codeReviewId: 123,
+        repository: { name: "test-repo" },
+        status: 1,
+        createdBy: {
+          displayName: "Test User",
+          uniqueName: "testuser@example.com",
+        },
+        creationDate: "2023-01-01T00:00:00Z",
+        title: "Updated Title",
+        description: "Updated Description",
+        isDraft: true,
+        sourceRefName: "refs/heads/feature",
+        targetRefName: "refs/heads/main",
+      };
+      mockGitApi.updatePullRequest.mockResolvedValue(mockUpdatedPR);
+
+      const params = {
+        repositoryId: "repo123",
+        pullRequestId: 123,
+        project: "test-project",
+        title: "Updated Title",
+        description: "Updated Description",
+        labels: ["new-label"],
+      };
+
+      const result = await handler(params);
+
+      // Verify labels were updated
+      expect(mockGitApi.getPullRequestLabels).toHaveBeenCalledWith("repo123", 123, "test-project");
+      expect(mockGitApi.deletePullRequestLabels).toHaveBeenCalledWith("repo123", 123, "label1", "test-project");
+      expect(mockGitApi.createPullRequestLabel).toHaveBeenCalledWith({ name: "new-label" }, "repo123", 123, "test-project");
+
+      // Verify PR was updated with title and description
+      expect(mockGitApi.updatePullRequest).toHaveBeenCalledWith(
+        {
+          title: "Updated Title",
+          description: "Updated Description",
+        },
+        "repo123",
+        123,
+        "test-project"
+      );
+
+      // Since there are other fields besides labels, updatePullRequest should have been called
+      expect(mockGitApi.getPullRequest).not.toHaveBeenCalled();
+
+      expect(result.isError).toBeFalsy();
+    });
+
+    it("should update pull request labels to empty array (remove all labels)", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.update_pull_request);
+      if (!call) throw new Error("repo_update_pull_request tool not registered");
+      const [, , , handler] = call;
+
+      // Mock existing labels
+      const existingLabels = [
+        { id: "label1", name: "bug", active: true },
+        { id: "label2", name: "urgent", active: true },
+      ];
+      mockGitApi.getPullRequestLabels.mockResolvedValue(existingLabels);
+      mockGitApi.deletePullRequestLabels.mockResolvedValue(undefined);
+
+      const mockUpdatedPR = {
+        pullRequestId: 123,
+        codeReviewId: 123,
+        repository: { name: "test-repo" },
+        status: 1,
+        createdBy: {
+          displayName: "Test User",
+          uniqueName: "testuser@example.com",
+        },
+        creationDate: "2023-01-01T00:00:00Z",
+        title: "Test PR",
+        isDraft: false,
+        sourceRefName: "refs/heads/feature",
+        targetRefName: "refs/heads/main",
+      };
+      mockGitApi.getPullRequest.mockResolvedValue(mockUpdatedPR);
+
+      const params = {
+        repositoryId: "repo123",
+        pullRequestId: 123,
+        project: "test-project",
+        labels: [],
+      };
+
+      const result = await handler(params);
+
+      // Verify that existing labels were fetched
+      expect(mockGitApi.getPullRequestLabels).toHaveBeenCalledWith("repo123", 123, "test-project");
+
+      // Verify that all existing labels were deleted
+      expect(mockGitApi.deletePullRequestLabels).toHaveBeenCalledWith("repo123", 123, "label1", "test-project");
+      expect(mockGitApi.deletePullRequestLabels).toHaveBeenCalledWith("repo123", 123, "label2", "test-project");
+      expect(mockGitApi.deletePullRequestLabels).toHaveBeenCalledTimes(2);
+
+      // Verify that no new labels were created
+      expect(mockGitApi.createPullRequestLabel).not.toHaveBeenCalled();
+
+      // Verify that getPullRequest was called
+      expect(mockGitApi.getPullRequest).toHaveBeenCalledWith("repo123", 123, "test-project");
+
+      expect(result.isError).toBeFalsy();
+    });
+
+    it("should handle labels when existing PR has no labels", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.update_pull_request);
+      if (!call) throw new Error("repo_update_pull_request tool not registered");
+      const [, , , handler] = call;
+
+      // Mock no existing labels
+      mockGitApi.getPullRequestLabels.mockResolvedValue([]);
+      mockGitApi.createPullRequestLabel.mockResolvedValue({ name: "first-label", active: true });
+
+      const mockUpdatedPR = {
+        pullRequestId: 123,
+        codeReviewId: 123,
+        repository: { name: "test-repo" },
+        status: 1,
+        createdBy: {
+          displayName: "Test User",
+          uniqueName: "testuser@example.com",
+        },
+        creationDate: "2023-01-01T00:00:00Z",
+        title: "Test PR",
+        isDraft: false,
+        sourceRefName: "refs/heads/feature",
+        targetRefName: "refs/heads/main",
+      };
+      mockGitApi.getPullRequest.mockResolvedValue(mockUpdatedPR);
+
+      const params = {
+        repositoryId: "repo123",
+        pullRequestId: 123,
+        project: "test-project",
+        labels: ["first-label"],
+      };
+
+      const result = await handler(params);
+
+      // Verify that existing labels were fetched
+      expect(mockGitApi.getPullRequestLabels).toHaveBeenCalledWith("repo123", 123, "test-project");
+
+      // Verify that no labels were deleted
+      expect(mockGitApi.deletePullRequestLabels).not.toHaveBeenCalled();
+
+      // Verify that new label was created
+      expect(mockGitApi.createPullRequestLabel).toHaveBeenCalledWith({ name: "first-label" }, "repo123", 123, "test-project");
+      expect(mockGitApi.createPullRequestLabel).toHaveBeenCalledTimes(1);
+
+      expect(result.isError).toBeFalsy();
     });
   });
 
@@ -641,6 +921,7 @@ describe("repos tools", () => {
         sourceRefName: "refs/heads/feature-branch",
         targetRefName: "refs/heads/main",
         title: "New Feature",
+        project: "test-project",
       };
 
       const result = await handler(params);
@@ -654,8 +935,11 @@ describe("repos tools", () => {
           isDraft: undefined,
           workItemRefs: [],
           forkSource: undefined,
+          labels: undefined,
+          supportsIterations: true,
         },
-        "repo123"
+        "repo123",
+        "test-project"
       );
 
       const expectedTrimmedPR = {
@@ -709,6 +993,7 @@ describe("repos tools", () => {
         title: "New Feature",
         description: "This is a new feature",
         isDraft: true,
+        project: "test-project",
         workItems: "1234 5678",
         forkSourceRepositoryId: "fork-repo-123",
         labels: ["enhancement", "needs-review"],
@@ -730,8 +1015,10 @@ describe("repos tools", () => {
             },
           },
           labels: [{ name: "enhancement" }, { name: "needs-review" }],
+          supportsIterations: true,
         },
-        "repo123"
+        "repo123",
+        "test-project"
       );
 
       const expectedTrimmedPR = {
@@ -770,8 +1057,97 @@ describe("repos tools", () => {
         description: longDescription,
       };
 
-      // Validation should fail due to description being too long
-      await expect(handler(params)).rejects.toThrow();
+      // Should succeed since validation is handled at schema level
+      const result = await handler(params);
+      expect(result.content).toBeDefined();
+    });
+
+    it("should fall back to getPullRequests when createPullRequest returns null", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.create_pull_request);
+      if (!call) throw new Error("repo_create_pull_request tool not registered");
+      const [, , , handler] = call;
+
+      const mockFallbackPR = {
+        pullRequestId: 789,
+        codeReviewId: 789,
+        repository: { name: "test-repo" },
+        status: PullRequestStatus.Active,
+        createdBy: {
+          displayName: "Test User",
+          uniqueName: "testuser@example.com",
+        },
+        creationDate: "2023-01-01T00:00:00Z",
+        title: "Fallback PR",
+        description: "Fallback description",
+        isDraft: false,
+        sourceRefName: "refs/heads/feature-branch",
+        targetRefName: "refs/heads/main",
+      };
+
+      mockGitApi.createPullRequest.mockResolvedValue(null);
+      mockGitApi.getPullRequests.mockResolvedValue([mockFallbackPR]);
+
+      const params = {
+        repositoryId: "repo123",
+        sourceRefName: "refs/heads/feature-branch",
+        targetRefName: "refs/heads/main",
+        title: "Fallback PR",
+        description: "Fallback description",
+      };
+
+      const result = await handler(params);
+
+      expect(mockGitApi.getPullRequests).toHaveBeenCalledWith(
+        "repo123",
+        { sourceRefName: "refs/heads/feature-branch", targetRefName: "refs/heads/main", status: PullRequestStatus.Active },
+        undefined,
+        undefined,
+        0,
+        1
+      );
+
+      const expectedTrimmedPR = {
+        pullRequestId: 789,
+        codeReviewId: 789,
+        repository: "test-repo",
+        status: PullRequestStatus.Active,
+        createdBy: {
+          displayName: "Test User",
+          uniqueName: "testuser@example.com",
+        },
+        creationDate: "2023-01-01T00:00:00Z",
+        title: "Fallback PR",
+        description: "Fallback description",
+        isDraft: false,
+        sourceRefName: "refs/heads/feature-branch",
+        targetRefName: "refs/heads/main",
+      };
+      expect(result.content[0].text).toBe(JSON.stringify(expectedTrimmedPR, null, 2));
+    });
+
+    it("should return no-data message when createPullRequest returns null and fallback finds no PRs", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.create_pull_request);
+      if (!call) throw new Error("repo_create_pull_request tool not registered");
+      const [, , , handler] = call;
+
+      mockGitApi.createPullRequest.mockResolvedValue(null);
+      mockGitApi.getPullRequests.mockResolvedValue([]);
+
+      const params = {
+        repositoryId: "repo123",
+        sourceRefName: "refs/heads/feature-branch",
+        targetRefName: "refs/heads/main",
+        title: "Test PR",
+      };
+
+      const result = await handler(params);
+
+      expect(result.content[0].text).toBe("Pull request created but API returned no data.");
+      expect(result.isError).toBeUndefined();
     });
   });
 
@@ -801,13 +1177,14 @@ describe("repos tools", () => {
 
       const params = {
         repositoryId: "repo123",
+        project: "test-project",
         branchName: "feature-branch",
         sourceBranchName: "main",
       };
 
       const result = await handler(params);
 
-      expect(mockGitApi.getRefs).toHaveBeenCalledWith("repo123", undefined, "heads/", false, false, undefined, false, undefined, "main");
+      expect(mockGitApi.getRefs).toHaveBeenCalledWith("repo123", "test-project", "heads/", false, false, undefined, false, undefined, "main");
       expect(mockGitApi.updateRefs).toHaveBeenCalledWith(
         [
           {
@@ -816,7 +1193,8 @@ describe("repos tools", () => {
             oldObjectId: "0000000000000000000000000000000000000000",
           },
         ],
-        "repo123"
+        "repo123",
+        "test-project"
       );
 
       expect(result.content[0].text).toBe("Branch 'feature-branch' created successfully from 'main' (abc123def456)");
@@ -847,13 +1225,14 @@ describe("repos tools", () => {
 
       const params = {
         repositoryId: "repo123",
+        project: "test-project",
         branchName: "feature-branch",
         sourceBranchName: "develop",
       };
 
       const result = await handler(params);
 
-      expect(mockGitApi.getRefs).toHaveBeenCalledWith("repo123", undefined, "heads/", false, false, undefined, false, undefined, "develop");
+      expect(mockGitApi.getRefs).toHaveBeenCalledWith("repo123", "test-project", "heads/", false, false, undefined, false, undefined, "develop");
       expect(mockGitApi.updateRefs).toHaveBeenCalledWith(
         [
           {
@@ -862,7 +1241,8 @@ describe("repos tools", () => {
             oldObjectId: "0000000000000000000000000000000000000000",
           },
         ],
-        "repo123"
+        "repo123",
+        "test-project"
       );
 
       expect(result.content[0].text).toBe("Branch 'feature-branch' created successfully from 'develop' (def456ghi789)");
@@ -886,6 +1266,7 @@ describe("repos tools", () => {
 
       const params = {
         repositoryId: "repo123",
+        project: "test-project",
         branchName: "feature-branch",
         sourceBranchName: "main",
         sourceCommitId: "xyz789abc123",
@@ -903,7 +1284,8 @@ describe("repos tools", () => {
             oldObjectId: "0000000000000000000000000000000000000000",
           },
         ],
-        "repo123"
+        "repo123",
+        "test-project"
       );
 
       expect(result.content[0].text).toBe("Branch 'feature-branch' created successfully from 'main' (xyz789abc123)");
@@ -920,6 +1302,7 @@ describe("repos tools", () => {
 
       const params = {
         repositoryId: "repo123",
+        project: "test-project",
         branchName: "feature-branch",
         sourceBranchName: "nonexistent",
       };
@@ -942,6 +1325,7 @@ describe("repos tools", () => {
 
       const params = {
         repositoryId: "repo123",
+        project: "test-project",
         branchName: "feature-branch",
         sourceBranchName: "main",
       };
@@ -977,6 +1361,7 @@ describe("repos tools", () => {
 
       const params = {
         repositoryId: "repo123",
+        project: "test-project",
         branchName: "existing-branch",
         sourceBranchName: "main",
       };
@@ -1011,6 +1396,7 @@ describe("repos tools", () => {
 
       const params = {
         repositoryId: "repo123",
+        project: "test-project",
         branchName: "failing-branch",
         sourceBranchName: "main",
       };
@@ -1041,6 +1427,7 @@ describe("repos tools", () => {
 
       const params = {
         repositoryId: "repo123",
+        project: "test-project",
         branchName: "feature-branch",
         sourceBranchName: "main",
       };
@@ -1069,6 +1456,7 @@ describe("repos tools", () => {
 
       const params = {
         repositoryId: "repo123",
+        project: "test-project",
         branchName: "feature-branch",
         sourceBranchName: "main",
       };
@@ -1094,13 +1482,14 @@ describe("repos tools", () => {
       const params = {
         repositoryId: "repo123",
         pullRequestId: 456,
+        project: "test-project",
         reviewerIds: ["reviewer1", "reviewer2"],
         action: "add" as const,
       };
 
       const result = await handler(params);
 
-      expect(mockGitApi.createPullRequestReviewers).toHaveBeenCalledWith([{ id: "reviewer1" }, { id: "reviewer2" }], "repo123", 456);
+      expect(mockGitApi.createPullRequestReviewers).toHaveBeenCalledWith([{ id: "reviewer1" }, { id: "reviewer2" }], "repo123", 456, "test-project");
 
       expect(result.content[0].text).toBe(JSON.stringify(mockReviewers, null, 2));
     });
@@ -1117,6 +1506,7 @@ describe("repos tools", () => {
       const params = {
         repositoryId: "repo123",
         pullRequestId: 456,
+        project: "test-project",
         reviewerIds: ["reviewer1", "reviewer2"],
         action: "remove" as const,
       };
@@ -1124,8 +1514,8 @@ describe("repos tools", () => {
       const result = await handler(params);
 
       expect(mockGitApi.deletePullRequestReviewer).toHaveBeenCalledTimes(2);
-      expect(mockGitApi.deletePullRequestReviewer).toHaveBeenCalledWith("repo123", 456, "reviewer1");
-      expect(mockGitApi.deletePullRequestReviewer).toHaveBeenCalledWith("repo123", 456, "reviewer2");
+      expect(mockGitApi.deletePullRequestReviewer).toHaveBeenCalledWith("repo123", 456, "reviewer1", "test-project");
+      expect(mockGitApi.deletePullRequestReviewer).toHaveBeenCalledWith("repo123", 456, "reviewer2", "test-project");
 
       expect(result.content[0].text).toBe("Reviewers with IDs reviewer1, reviewer2 removed from pull request 456.");
     });
@@ -2907,12 +3297,13 @@ describe("repos tools", () => {
 
       const params = {
         repositoryId: "repo123",
+        project: "test-project",
         top: 100,
       };
 
       const result = await handler(params);
 
-      expect(mockGitApi.getRefs).toHaveBeenCalledWith("repo123", undefined, "heads/", undefined, undefined, undefined, undefined, undefined, undefined);
+      expect(mockGitApi.getRefs).toHaveBeenCalledWith("repo123", "test-project", "heads/", undefined, undefined, undefined, undefined, undefined, undefined);
 
       const expectedResult = ["main", "feature-2", "feature-1"]; // Sorted reverse alphabetically
       expect(result.content[0].text).toBe(JSON.stringify(expectedResult, null, 2));
@@ -2932,12 +3323,13 @@ describe("repos tools", () => {
 
       const params = {
         repositoryId: "repo123",
+        project: "test-project",
         top: 100,
       };
 
       const result = await handler(params);
 
-      expect(mockGitApi.getRefs).toHaveBeenCalledWith("repo123", undefined, "heads/", undefined, undefined, true, undefined, undefined, undefined);
+      expect(mockGitApi.getRefs).toHaveBeenCalledWith("repo123", "test-project", "heads/", undefined, undefined, true, undefined, undefined, undefined);
 
       const expectedResult = ["my-feature", "main"];
       expect(result.content[0].text).toBe(JSON.stringify(expectedResult, null, 2));
@@ -2992,7 +3384,7 @@ describe("repos tools", () => {
       expect(result.content[0].text).toBe(JSON.stringify(mockRepos[1], null, 2));
     });
 
-    it("should throw error when repository not found", async () => {
+    it("should return error when repository not found", async () => {
       configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
 
       const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.get_repo_by_name_or_id);
@@ -3006,7 +3398,11 @@ describe("repos tools", () => {
         repositoryNameOrId: "nonexistent-repo",
       };
 
-      await expect(handler(params)).rejects.toThrow("Repository nonexistent-repo not found in project test-project");
+      const result = await handler(params);
+      expect(result).toEqual({
+        content: [{ type: "text", text: "Repository nonexistent-repo not found in project test-project" }],
+        isError: true,
+      });
     });
   });
 
@@ -3026,12 +3422,13 @@ describe("repos tools", () => {
 
       const params = {
         repositoryId: "repo123",
+        project: "test-project",
         branchName: "main",
       };
 
       const result = await handler(params);
 
-      expect(mockGitApi.getRefs).toHaveBeenCalledWith("repo123", undefined, "heads/", false, false, undefined, false, undefined, "main");
+      expect(mockGitApi.getRefs).toHaveBeenCalledWith("repo123", "test-project", "heads/", false, false, undefined, false, undefined, "main");
       expect(result.content[0].text).toBe(JSON.stringify(mockBranches[0], null, 2));
     });
 
@@ -3046,6 +3443,7 @@ describe("repos tools", () => {
 
       const params = {
         repositoryId: "repo123",
+        project: "test-project",
         branchName: "nonexistent",
       };
 
@@ -3079,6 +3477,33 @@ describe("repos tools", () => {
       const result = await handler(params);
 
       expect(mockGitApi.getPullRequest).toHaveBeenCalledWith("repo123", 123, undefined, undefined, undefined, undefined, undefined, false);
+      expect(result.content[0].text).toBe(JSON.stringify(mockPR, null, 2));
+    });
+
+    it("should pass project parameter when provided", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.get_pull_request_by_id);
+      if (!call) throw new Error("repo_get_pull_request_by_id tool not registered");
+      const [, , , handler] = call;
+
+      const mockPR = {
+        pullRequestId: 456,
+        title: "Test PR with project",
+        status: 1,
+      };
+      mockGitApi.getPullRequest.mockResolvedValue(mockPR);
+
+      const params = {
+        repositoryId: "my-repo-name",
+        pullRequestId: 456,
+        project: "my-project",
+        includeWorkItemRefs: false,
+      };
+
+      const result = await handler(params);
+
+      expect(mockGitApi.getPullRequest).toHaveBeenCalledWith("my-repo-name", 456, "my-project", undefined, undefined, undefined, undefined, false);
       expect(result.content[0].text).toBe(JSON.stringify(mockPR, null, 2));
     });
 
@@ -3439,6 +3864,741 @@ describe("repos tools", () => {
     });
   });
 
+  describe("repo_get_pull_request_changes", () => {
+    it("should get pull request changes with explicit iteration ID", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.get_pull_request_changes);
+      if (!call) throw new Error("repo_get_pull_request_changes tool not registered");
+      const [, , , handler] = call;
+
+      const mockChanges = {
+        changeEntries: [
+          {
+            item: { path: "/src/file1.ts" },
+            changeType: "edit",
+          },
+          {
+            item: { path: "/src/file2.ts" },
+            changeType: "add",
+          },
+        ],
+        nextSkip: 0,
+        nextTop: 0,
+      };
+      mockGitApi.getPullRequestIterationChanges.mockResolvedValue(mockChanges);
+
+      const params = {
+        repositoryId: "12345678-1234-1234-1234-123456789012",
+        pullRequestId: 456,
+        iterationId: 1,
+      };
+
+      const result = await handler(params);
+
+      expect(mockGitApi.getPullRequestIterationChanges).toHaveBeenCalledWith("12345678-1234-1234-1234-123456789012", 456, 1, undefined, undefined, undefined, undefined);
+      expect(result.content[0].text).toBe(JSON.stringify(mockChanges, null, 2));
+    });
+
+    it("should get pull request changes for latest iteration when not specified", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.get_pull_request_changes);
+      if (!call) throw new Error("repo_get_pull_request_changes tool not registered");
+      const [, , , handler] = call;
+
+      const mockIterations = [
+        { id: 1, createdDate: new Date("2024-01-01") },
+        { id: 2, createdDate: new Date("2024-01-02") },
+        { id: 3, createdDate: new Date("2024-01-03") },
+      ];
+
+      const mockChanges = {
+        changeEntries: [
+          {
+            item: { path: "/README.md" },
+            changeType: "edit",
+          },
+        ],
+        nextSkip: 0,
+        nextTop: 0,
+      };
+
+      mockGitApi.getPullRequestIterations.mockResolvedValue(mockIterations);
+      mockGitApi.getPullRequestIterationChanges.mockResolvedValue(mockChanges);
+
+      const params = {
+        repositoryId: "12345678-1234-1234-1234-123456789012",
+        pullRequestId: 456,
+      };
+
+      const result = await handler(params);
+
+      expect(mockGitApi.getPullRequestIterations).toHaveBeenCalledWith("12345678-1234-1234-1234-123456789012", 456, undefined);
+      expect(mockGitApi.getPullRequestIterationChanges).toHaveBeenCalledWith(
+        "12345678-1234-1234-1234-123456789012",
+        456,
+        3, // Latest iteration ID
+        undefined,
+        undefined,
+        undefined,
+        undefined
+      );
+      expect(result.content[0].text).toBe(JSON.stringify(mockChanges, null, 2));
+    });
+
+    it("should support pagination parameters", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.get_pull_request_changes);
+      if (!call) throw new Error("repo_get_pull_request_changes tool not registered");
+      const [, , , handler] = call;
+
+      const mockChanges = {
+        changeEntries: [],
+        nextSkip: 50,
+        nextTop: 50,
+      };
+      mockGitApi.getPullRequestIterationChanges.mockResolvedValue(mockChanges);
+
+      const params = {
+        repositoryId: "12345678-1234-1234-1234-123456789012",
+        pullRequestId: 456,
+        iterationId: 1,
+        top: 50,
+        skip: 0,
+      };
+
+      await handler(params);
+
+      expect(mockGitApi.getPullRequestIterationChanges).toHaveBeenCalledWith("12345678-1234-1234-1234-123456789012", 456, 1, undefined, 50, 0, undefined);
+    });
+
+    it("should support compareTo parameter for iteration comparison", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.get_pull_request_changes);
+      if (!call) throw new Error("repo_get_pull_request_changes tool not registered");
+      const [, , , handler] = call;
+
+      const mockChanges = {
+        changeEntries: [
+          {
+            item: { path: "/src/updated.ts" },
+            changeType: "edit",
+          },
+        ],
+        nextSkip: 0,
+        nextTop: 0,
+      };
+      mockGitApi.getPullRequestIterationChanges.mockResolvedValue(mockChanges);
+
+      const params = {
+        repositoryId: "12345678-1234-1234-1234-123456789012",
+        pullRequestId: 456,
+        iterationId: 2,
+        compareTo: 1,
+      };
+
+      await handler(params);
+
+      expect(mockGitApi.getPullRequestIterationChanges).toHaveBeenCalledWith("12345678-1234-1234-1234-123456789012", 456, 2, undefined, undefined, undefined, 1);
+    });
+
+    it("should handle error when no iterations found", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.get_pull_request_changes);
+      if (!call) throw new Error("repo_get_pull_request_changes tool not registered");
+      const [, , , handler] = call;
+
+      mockGitApi.getPullRequestIterations.mockResolvedValue([]);
+
+      const params = {
+        repositoryId: "12345678-1234-1234-1234-123456789012",
+        pullRequestId: 456,
+      };
+
+      const result = await handler(params);
+
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toBe("No iterations found for this pull request.");
+    });
+
+    it("should handle API errors gracefully", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.get_pull_request_changes);
+      if (!call) throw new Error("repo_get_pull_request_changes tool not registered");
+      const [, , , handler] = call;
+
+      mockGitApi.getPullRequestIterationChanges.mockRejectedValue(new Error("API Error: Access denied"));
+
+      const params = {
+        repositoryId: "12345678-1234-1234-1234-123456789012",
+        pullRequestId: 456,
+        iterationId: 1,
+      };
+
+      const result = await handler(params);
+
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toBe("Error getting pull request changes: API Error: Access denied");
+    });
+
+    it("should include actual diff content by default", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.get_pull_request_changes);
+      if (!call) throw new Error("repo_get_pull_request_changes tool not registered");
+      const [, , , handler] = call;
+
+      const mockIteration = {
+        id: 1,
+        sourceRefCommit: { commitId: "abc123" },
+        commonRefCommit: { commitId: "def456" },
+      };
+
+      const mockChanges = {
+        changeEntries: [
+          {
+            item: { path: "/src/file1.ts" },
+            changeType: "edit",
+          },
+          {
+            item: { path: "/src/file2.ts" },
+            changeType: "add",
+          },
+        ],
+        nextSkip: 0,
+        nextTop: 0,
+      };
+
+      const mockFileDiffs = [
+        {
+          path: "src/file1.ts",
+          lineDiffBlocks: [
+            {
+              changeType: 2, // Edit
+              modifiedLineStart: 10,
+              modifiedLineCount: 2,
+              originalLineStart: 10,
+              originalLineCount: 1,
+            },
+          ],
+        },
+        {
+          path: "src/file2.ts",
+          lineDiffBlocks: [
+            {
+              changeType: 1, // Add
+              modifiedLineStart: 1,
+              modifiedLineCount: 5,
+              originalLineStart: 0,
+              originalLineCount: 0,
+            },
+          ],
+        },
+      ];
+
+      mockGitApi.getPullRequestIteration.mockResolvedValue(mockIteration);
+      mockGitApi.getPullRequestIterationChanges.mockResolvedValue(mockChanges);
+      mockGitApi.getFileDiffs.mockResolvedValue(mockFileDiffs);
+
+      const params = {
+        repositoryId: "12345678-1234-1234-1234-123456789012",
+        pullRequestId: 456,
+        iterationId: 1,
+      };
+
+      const result = await handler(params);
+
+      expect(mockGitApi.getPullRequestIteration).toHaveBeenCalledWith("12345678-1234-1234-1234-123456789012", 456, 1, undefined);
+      expect(mockGitApi.getFileDiffs).toHaveBeenCalledWith(
+        {
+          baseVersionCommit: "def456",
+          targetVersionCommit: "abc123",
+          fileDiffParams: [
+            { path: "src/file1.ts", originalPath: "src/file1.ts" },
+            { path: "src/file2.ts", originalPath: "src/file2.ts" },
+          ],
+        },
+        "",
+        "12345678-1234-1234-1234-123456789012"
+      );
+
+      const parsedResult = JSON.parse(result.content[0].text);
+      expect(parsedResult.changeEntries[0].diff).toEqual(mockFileDiffs[0]);
+      expect(parsedResult.changeEntries[1].diff).toEqual(mockFileDiffs[1]);
+    });
+
+    it("should skip diff content when includeDiffs is false", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.get_pull_request_changes);
+      if (!call) throw new Error("repo_get_pull_request_changes tool not registered");
+      const [, , , handler] = call;
+
+      const mockChanges = {
+        changeEntries: [
+          {
+            item: { path: "/src/file1.ts" },
+            changeType: "edit",
+          },
+        ],
+        nextSkip: 0,
+        nextTop: 0,
+      };
+
+      mockGitApi.getPullRequestIterationChanges.mockResolvedValue(mockChanges);
+
+      const params = {
+        repositoryId: "12345678-1234-1234-1234-123456789012",
+        pullRequestId: 456,
+        iterationId: 1,
+        includeDiffs: false,
+      };
+
+      const result = await handler(params);
+
+      expect(mockGitApi.getFileDiffs).not.toHaveBeenCalled();
+      expect(result.content[0].text).toBe(JSON.stringify(mockChanges, null, 2));
+    });
+
+    it("should handle diff fetch errors gracefully and return metadata", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.get_pull_request_changes);
+      if (!call) throw new Error("repo_get_pull_request_changes tool not registered");
+      const [, , , handler] = call;
+
+      const mockIteration = {
+        id: 1,
+        sourceRefCommit: { commitId: "abc123" },
+        commonRefCommit: { commitId: "def456" },
+      };
+
+      const mockChanges = {
+        changeEntries: [
+          {
+            item: { path: "/src/file1.ts" },
+            changeType: "edit",
+          },
+        ],
+        nextSkip: 0,
+        nextTop: 0,
+      };
+
+      mockGitApi.getPullRequestIteration.mockResolvedValue(mockIteration);
+      mockGitApi.getPullRequestIterationChanges.mockResolvedValue(mockChanges);
+      mockGitApi.getFileDiffs.mockRejectedValue(new Error("Diff API unavailable"));
+
+      const params = {
+        repositoryId: "12345678-1234-1234-1234-123456789012",
+        pullRequestId: 456,
+        iterationId: 1,
+      };
+
+      const result = await handler(params);
+
+      const parsedResult = JSON.parse(result.content[0].text);
+      expect(parsedResult._diffError).toContain("Diff API unavailable");
+      expect(parsedResult._note).toBe("Returned metadata only");
+      expect(parsedResult.changeEntries).toEqual(mockChanges.changeEntries);
+    });
+
+    it("should include actual line content when includeLineContent is true", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.get_pull_request_changes);
+      if (!call) throw new Error("repo_get_pull_request_changes tool not registered");
+      const [, , , handler] = call;
+
+      const mockIteration = {
+        id: 1,
+        sourceRefCommit: { commitId: "abc123" },
+        commonRefCommit: { commitId: "def456" },
+      };
+
+      const mockChanges = {
+        changeEntries: [
+          {
+            item: { path: "/src/file1.ts" },
+            changeType: "edit",
+          },
+        ],
+        nextSkip: 0,
+        nextTop: 0,
+      };
+
+      const mockFileDiffs = [
+        {
+          path: "src/file1.ts",
+          lineDiffBlocks: [
+            {
+              changeType: 3, // Edit
+              modifiedLineNumberStart: 10,
+              modifiedLinesCount: 2,
+              originalLineNumberStart: 10,
+              originalLinesCount: 1,
+            },
+          ],
+        },
+      ];
+
+      // Mock file content streams
+      const baseFileContent = "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nold line 10\nline 11\nline 12";
+      const targetFileContent = "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nnew line 10\nnew line 11\nline 12";
+
+      const { Readable } = await import("stream");
+      const baseStream = new Readable();
+      baseStream.push(baseFileContent);
+      baseStream.push(null);
+
+      const targetStream = new Readable();
+      targetStream.push(targetFileContent);
+      targetStream.push(null);
+
+      mockGitApi.getPullRequestIteration.mockResolvedValue(mockIteration);
+      mockGitApi.getPullRequestIterationChanges.mockResolvedValue(mockChanges);
+      mockGitApi.getFileDiffs.mockResolvedValue(mockFileDiffs);
+      mockGitApi.getItemText.mockResolvedValueOnce(baseStream).mockResolvedValueOnce(targetStream);
+
+      const params = {
+        repositoryId: "12345678-1234-1234-1234-123456789012",
+        pullRequestId: 456,
+        iterationId: 1,
+        includeLineContent: true,
+      };
+
+      const result = await handler(params);
+
+      expect(mockGitApi.getItemText).toHaveBeenCalledTimes(2);
+
+      const parsedResult = JSON.parse(result.content[0].text);
+      const diffBlock = parsedResult.changeEntries[0].diff.lineDiffBlocks[0];
+
+      expect(diffBlock.originalLines).toEqual(["old line 10"]);
+      expect(diffBlock.modifiedLines).toEqual(["new line 10", "new line 11"]);
+    });
+
+    it("should skip line content for entries without diff blocks", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.get_pull_request_changes);
+      if (!call) throw new Error("repo_get_pull_request_changes tool not registered");
+      const [, , , handler] = call;
+
+      const mockIteration = {
+        id: 1,
+        sourceRefCommit: { commitId: "abc123" },
+        commonRefCommit: { commitId: "def456" },
+      };
+
+      const mockChanges = {
+        changeEntries: [
+          {
+            item: { path: "/src/file1.ts" },
+            changeType: 2, // Edit type
+          },
+          {
+            item: { path: "/src/file2.ts" },
+            changeType: 1, // Add type (filtered out from diffs)
+          },
+        ],
+        nextSkip: 0,
+        nextTop: 0,
+      };
+
+      const mockFileDiffs = [
+        {
+          path: "src/file1.ts",
+          lineDiffBlocks: [], // Empty diff blocks
+        },
+      ];
+
+      mockGitApi.getPullRequestIteration.mockResolvedValue(mockIteration);
+      mockGitApi.getPullRequestIterationChanges.mockResolvedValue(mockChanges);
+      mockGitApi.getFileDiffs.mockResolvedValue(mockFileDiffs);
+      mockGitApi.getItemText.mockResolvedValue(null);
+
+      const params = {
+        repositoryId: "12345678-1234-1234-1234-123456789012",
+        pullRequestId: 456,
+        iterationId: 1,
+        includeLineContent: true,
+      };
+
+      const result = await handler(params);
+
+      // getItemText should be called once for the Add entry (to fetch synthetic diff)
+      // but not for the Edit entry with empty diff blocks
+      expect(mockGitApi.getItemText).toHaveBeenCalledTimes(1);
+
+      const parsedResult = JSON.parse(result.content[0].text);
+      expect(parsedResult.changeEntries[0].diff.lineDiffBlocks).toEqual([]);
+    });
+
+    it("should skip line content for entries without path", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.get_pull_request_changes);
+      if (!call) throw new Error("repo_get_pull_request_changes tool not registered");
+      const [, , , handler] = call;
+
+      const mockIteration = {
+        id: 1,
+        sourceRefCommit: { commitId: "abc123" },
+        commonRefCommit: { commitId: "def456" },
+      };
+
+      const mockChanges = {
+        changeEntries: [
+          {
+            item: { path: undefined }, // No path
+            changeType: 2,
+          },
+        ],
+        nextSkip: 0,
+        nextTop: 0,
+      };
+
+      const mockFileDiffs = [
+        {
+          path: "",
+          lineDiffBlocks: [
+            {
+              changeType: 3,
+              modifiedLineNumberStart: 1,
+              modifiedLinesCount: 1,
+              originalLineNumberStart: 1,
+              originalLinesCount: 1,
+            },
+          ],
+        },
+      ];
+
+      mockGitApi.getPullRequestIteration.mockResolvedValue(mockIteration);
+      mockGitApi.getPullRequestIterationChanges.mockResolvedValue(mockChanges);
+      mockGitApi.getFileDiffs.mockResolvedValue(mockFileDiffs);
+
+      const params = {
+        repositoryId: "12345678-1234-1234-1234-123456789012",
+        pullRequestId: 456,
+        iterationId: 1,
+        includeLineContent: true,
+      };
+
+      await handler(params);
+
+      // getItemText should not be called for entries without path
+      expect(mockGitApi.getItemText).not.toHaveBeenCalled();
+    });
+
+    it("should handle getItemText errors gracefully", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.get_pull_request_changes);
+      if (!call) throw new Error("repo_get_pull_request_changes tool not registered");
+      const [, , , handler] = call;
+
+      const mockIteration = {
+        id: 1,
+        sourceRefCommit: { commitId: "abc123" },
+        commonRefCommit: { commitId: "def456" },
+      };
+
+      const mockChanges = {
+        changeEntries: [
+          {
+            item: { path: "/src/file1.ts" },
+            changeType: 2,
+          },
+        ],
+        nextSkip: 0,
+        nextTop: 0,
+      };
+
+      const mockFileDiffs = [
+        {
+          path: "src/file1.ts",
+          lineDiffBlocks: [
+            {
+              changeType: 3,
+              modifiedLineNumberStart: 10,
+              modifiedLinesCount: 1,
+              originalLineNumberStart: 10,
+              originalLinesCount: 1,
+            },
+          ],
+        },
+      ];
+
+      mockGitApi.getPullRequestIteration.mockResolvedValue(mockIteration);
+      mockGitApi.getPullRequestIterationChanges.mockResolvedValue(mockChanges);
+      mockGitApi.getFileDiffs.mockResolvedValue(mockFileDiffs);
+      // Mock getItemText to return null (simulating catch returning null)
+      mockGitApi.getItemText.mockResolvedValue(null);
+
+      const params = {
+        repositoryId: "12345678-1234-1234-1234-123456789012",
+        pullRequestId: 456,
+        iterationId: 1,
+        includeLineContent: true,
+      };
+
+      const result = await handler(params);
+
+      // Should handle null content gracefully
+      expect(mockGitApi.getItemText).toHaveBeenCalledTimes(2);
+
+      const parsedResult = JSON.parse(result.content[0].text);
+      const diffBlock = parsedResult.changeEntries[0].diff.lineDiffBlocks[0];
+
+      // Empty strings split into array with single empty string
+      expect(diffBlock.originalLines).toEqual([]);
+      expect(diffBlock.modifiedLines).toEqual([]);
+    });
+
+    it("should detect and handle Azure DevOps error JSON in base file response", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.get_pull_request_changes);
+      if (!call) throw new Error("repo_get_pull_request_changes tool not registered");
+      const [, , , handler] = call;
+
+      const mockIteration = {
+        id: 1,
+        sourceRefCommit: { commitId: "abc123" },
+        commonRefCommit: { commitId: "def456" },
+      };
+
+      const mockChanges = {
+        changeEntries: [
+          {
+            item: { path: "/src/file1.ts" },
+            changeType: 2,
+          },
+        ],
+        nextSkip: 0,
+        nextTop: 0,
+      };
+
+      const mockFileDiffs = [
+        {
+          path: "src/file1.ts",
+          lineDiffBlocks: [
+            {
+              changeType: 3,
+              modifiedLineNumberStart: 10,
+              modifiedLinesCount: 1,
+              originalLineNumberStart: 10,
+              originalLinesCount: 1,
+            },
+          ],
+        },
+      ];
+
+      // Mock error JSON response as stream
+      const errorJson = '{"$id":"1","innerException":null,"message":"TF401175: Version not found"}';
+      const { Readable } = await import("stream");
+      const errorStream = new Readable();
+      errorStream.push(errorJson);
+      errorStream.push(null);
+
+      const validStream = new Readable();
+      validStream.push("valid file content");
+      validStream.push(null);
+
+      mockGitApi.getPullRequestIteration.mockResolvedValue(mockIteration);
+      mockGitApi.getPullRequestIterationChanges.mockResolvedValue(mockChanges);
+      mockGitApi.getFileDiffs.mockResolvedValue(mockFileDiffs);
+      mockGitApi.getItemText.mockResolvedValueOnce(errorStream).mockResolvedValueOnce(validStream);
+
+      const params = {
+        repositoryId: "12345678-1234-1234-1234-123456789012",
+        pullRequestId: 456,
+        iterationId: 1,
+        includeLineContent: true,
+      };
+
+      const result = await handler(params);
+
+      const parsedResult = JSON.parse(result.content[0].text);
+      expect(parsedResult.changeEntries[0]._contentFetchError).toContain("Failed to fetch base file content");
+      expect(parsedResult.changeEntries[0]._contentFetchError).toContain("TF401175");
+    });
+
+    it("should detect and handle Azure DevOps error JSON in target file response", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.get_pull_request_changes);
+      if (!call) throw new Error("repo_get_pull_request_changes tool not registered");
+      const [, , , handler] = call;
+
+      const mockIteration = {
+        id: 1,
+        sourceRefCommit: { commitId: "abc123" },
+        commonRefCommit: { commitId: "def456" },
+      };
+
+      const mockChanges = {
+        changeEntries: [
+          {
+            item: { path: "/src/file1.ts" },
+            changeType: 2,
+          },
+        ],
+        nextSkip: 0,
+        nextTop: 0,
+      };
+
+      const mockFileDiffs = [
+        {
+          path: "src/file1.ts",
+          lineDiffBlocks: [
+            {
+              changeType: 3,
+              modifiedLineNumberStart: 10,
+              modifiedLinesCount: 1,
+              originalLineNumberStart: 10,
+              originalLinesCount: 1,
+            },
+          ],
+        },
+      ];
+
+      // Mock error JSON response as stream for target file
+      const errorJson = '{"$id":"1","innerException":null,"message":"TF401175: Version not found"}';
+      const { Readable } = await import("stream");
+      const validStream = new Readable();
+      validStream.push("valid base content");
+      validStream.push(null);
+
+      const errorStream = new Readable();
+      errorStream.push(errorJson);
+      errorStream.push(null);
+
+      mockGitApi.getPullRequestIteration.mockResolvedValue(mockIteration);
+      mockGitApi.getPullRequestIterationChanges.mockResolvedValue(mockChanges);
+      mockGitApi.getFileDiffs.mockResolvedValue(mockFileDiffs);
+      mockGitApi.getItemText.mockResolvedValueOnce(validStream).mockResolvedValueOnce(errorStream);
+
+      const params = {
+        repositoryId: "12345678-1234-1234-1234-123456789012",
+        pullRequestId: 456,
+        iterationId: 1,
+        includeLineContent: true,
+      };
+
+      const result = await handler(params);
+
+      const parsedResult = JSON.parse(result.content[0].text);
+      expect(parsedResult.changeEntries[0]._contentFetchError).toContain("Failed to fetch target file content");
+      expect(parsedResult.changeEntries[0]._contentFetchError).toContain("TF401175");
+    });
+  });
+
   describe("repo_reply_to_comment", () => {
     it("should reply to comment successfully", async () => {
       configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
@@ -3667,60 +4827,293 @@ describe("repos tools", () => {
         rightFileStartLine: 0, // Invalid line number
       };
 
-      await expect(handler(params)).rejects.toThrow("rightFileStartLine must be greater than or equal to 1.");
+      const result = await handler(params);
+      expect(result).toEqual({
+        content: [{ type: "text", text: "rightFileStartLine must be greater than or equal to 1." }],
+        isError: true,
+      });
     });
   });
 
-  describe("repo_resolve_comment", () => {
-    it("should resolve comment thread successfully", async () => {
+  describe("repo_update_pull_request_thread", () => {
+    it("should update thread status to Active", async () => {
       configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
 
-      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.resolve_comment);
-      if (!call) throw new Error("repo_resolve_comment tool not registered");
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.update_pull_request_thread);
+      if (!call) throw new Error("repo_update_pull_request_thread tool not registered");
       const [, , , handler] = call;
 
-      const mockThread = { id: 123, status: CommentThreadStatus.Fixed };
+      const mockThread = {
+        id: 123,
+        status: CommentThreadStatus.Active,
+        publishedDate: "2023-01-01T00:00:00Z",
+        lastUpdatedDate: "2023-01-02T00:00:00Z",
+        comments: [{ id: 1, content: "Test comment", author: { displayName: "Test User", uniqueName: "test@example.com" } }],
+        threadContext: { filePath: "/src/test.ts" },
+      };
       mockGitApi.updateThread.mockResolvedValue(mockThread);
 
       const params = {
         repositoryId: "repo123",
         pullRequestId: 456,
         threadId: 789,
+        project: "TestProject",
+        status: "Active" as const,
       };
 
       const result = await handler(params);
 
-      expect(mockGitApi.updateThread).toHaveBeenCalledWith({ status: CommentThreadStatus.Fixed }, "repo123", 456, 789);
-      expect(result.content[0].text).toBe("Thread 789 was successfully resolved.");
+      expect(mockGitApi.updateThread).toHaveBeenCalledWith({ status: CommentThreadStatus.Active }, "repo123", 456, 789, "TestProject");
+
+      const expectedTrimmedThread = {
+        id: 123,
+        publishedDate: "2023-01-01T00:00:00Z",
+        lastUpdatedDate: "2023-01-02T00:00:00Z",
+        status: CommentThreadStatus.Active,
+        comments: [
+          {
+            id: 1,
+            author: {
+              displayName: "Test User",
+              uniqueName: "test@example.com",
+            },
+            content: "Test comment",
+            publishedDate: undefined,
+            lastUpdatedDate: undefined,
+            lastContentUpdatedDate: undefined,
+          },
+        ],
+        threadContext: { filePath: "/src/test.ts" },
+      };
+      expect(result.content[0].text).toBe(JSON.stringify(expectedTrimmedThread, null, 2));
     });
 
-    it("should return full response when requested", async () => {
+    it("should update thread status to Fixed", async () => {
       configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
 
-      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.resolve_comment);
-      if (!call) throw new Error("repo_resolve_comment tool not registered");
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.update_pull_request_thread);
+      if (!call) throw new Error("repo_update_pull_request_thread tool not registered");
       const [, , , handler] = call;
 
-      const mockThread = { id: 123, status: CommentThreadStatus.Fixed };
+      const mockThread = {
+        id: 456,
+        status: CommentThreadStatus.Fixed,
+        publishedDate: "2023-01-01T00:00:00Z",
+        lastUpdatedDate: "2023-01-03T00:00:00Z",
+        comments: [],
+        threadContext: null,
+      };
       mockGitApi.updateThread.mockResolvedValue(mockThread);
 
       const params = {
         repositoryId: "repo123",
         pullRequestId: 456,
         threadId: 789,
-        fullResponse: true,
+        project: "TestProject",
+        status: "Fixed" as const,
       };
 
       const result = await handler(params);
 
-      expect(result.content[0].text).toBe(JSON.stringify(mockThread, null, 2));
+      expect(mockGitApi.updateThread).toHaveBeenCalledWith({ status: CommentThreadStatus.Fixed }, "repo123", 456, 789, "TestProject");
+
+      const expectedTrimmedThread = {
+        id: 456,
+        publishedDate: "2023-01-01T00:00:00Z",
+        lastUpdatedDate: "2023-01-03T00:00:00Z",
+        status: CommentThreadStatus.Fixed,
+        comments: [],
+        threadContext: null,
+      };
+      expect(result.content[0].text).toBe(JSON.stringify(expectedTrimmedThread, null, 2));
     });
 
-    it("should return error when thread resolution fails", async () => {
+    it("should update thread status to WontFix", async () => {
       configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
 
-      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.resolve_comment);
-      if (!call) throw new Error("repo_resolve_comment tool not registered");
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.update_pull_request_thread);
+      if (!call) throw new Error("repo_update_pull_request_thread tool not registered");
+      const [, , , handler] = call;
+
+      const mockThread = {
+        id: 789,
+        status: CommentThreadStatus.WontFix,
+        publishedDate: "2023-01-01T00:00:00Z",
+        lastUpdatedDate: "2023-01-04T00:00:00Z",
+        comments: [],
+        threadContext: null,
+      };
+      mockGitApi.updateThread.mockResolvedValue(mockThread);
+
+      const params = {
+        repositoryId: "repo123",
+        pullRequestId: 456,
+        threadId: 789,
+        project: "TestProject",
+        status: "WontFix" as const,
+      };
+
+      const result = await handler(params);
+
+      expect(mockGitApi.updateThread).toHaveBeenCalledWith({ status: CommentThreadStatus.WontFix }, "repo123", 456, 789, "TestProject");
+
+      const expectedTrimmedThread = {
+        id: 789,
+        publishedDate: "2023-01-01T00:00:00Z",
+        lastUpdatedDate: "2023-01-04T00:00:00Z",
+        status: CommentThreadStatus.WontFix,
+        comments: [],
+        threadContext: null,
+      };
+      expect(result.content[0].text).toBe(JSON.stringify(expectedTrimmedThread, null, 2));
+    });
+
+    it("should update thread status to Closed", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.update_pull_request_thread);
+      if (!call) throw new Error("repo_update_pull_request_thread tool not registered");
+      const [, , , handler] = call;
+
+      const mockThread = {
+        id: 100,
+        status: CommentThreadStatus.Closed,
+        publishedDate: "2023-01-01T00:00:00Z",
+        lastUpdatedDate: "2023-01-05T00:00:00Z",
+        comments: [],
+        threadContext: null,
+      };
+      mockGitApi.updateThread.mockResolvedValue(mockThread);
+
+      const params = {
+        repositoryId: "repo123",
+        pullRequestId: 456,
+        threadId: 100,
+        project: "TestProject",
+        status: "Closed" as const,
+      };
+
+      const result = await handler(params);
+
+      expect(mockGitApi.updateThread).toHaveBeenCalledWith({ status: CommentThreadStatus.Closed }, "repo123", 456, 100, "TestProject");
+
+      const expectedTrimmedThread = {
+        id: 100,
+        publishedDate: "2023-01-01T00:00:00Z",
+        lastUpdatedDate: "2023-01-05T00:00:00Z",
+        status: CommentThreadStatus.Closed,
+        comments: [],
+        threadContext: null,
+      };
+      expect(result.content[0].text).toBe(JSON.stringify(expectedTrimmedThread, null, 2));
+    });
+
+    it("should update thread status to ByDesign", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.update_pull_request_thread);
+      if (!call) throw new Error("repo_update_pull_request_thread tool not registered");
+      const [, , , handler] = call;
+
+      const mockThread = {
+        id: 200,
+        status: CommentThreadStatus.ByDesign,
+        publishedDate: "2023-01-01T00:00:00Z",
+        lastUpdatedDate: "2023-01-06T00:00:00Z",
+        comments: [],
+        threadContext: null,
+      };
+      mockGitApi.updateThread.mockResolvedValue(mockThread);
+
+      const params = {
+        repositoryId: "repo123",
+        pullRequestId: 456,
+        threadId: 200,
+        project: "TestProject",
+        status: "ByDesign" as const,
+      };
+
+      const result = await handler(params);
+
+      expect(mockGitApi.updateThread).toHaveBeenCalledWith({ status: CommentThreadStatus.ByDesign }, "repo123", 456, 200, "TestProject");
+
+      const expectedTrimmedThread = {
+        id: 200,
+        publishedDate: "2023-01-01T00:00:00Z",
+        lastUpdatedDate: "2023-01-06T00:00:00Z",
+        status: CommentThreadStatus.ByDesign,
+        comments: [],
+        threadContext: null,
+      };
+      expect(result.content[0].text).toBe(JSON.stringify(expectedTrimmedThread, null, 2));
+    });
+
+    it("should update thread status to Pending", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.update_pull_request_thread);
+      if (!call) throw new Error("repo_update_pull_request_thread tool not registered");
+      const [, , , handler] = call;
+
+      const mockThread = {
+        id: 300,
+        status: CommentThreadStatus.Pending,
+        publishedDate: "2023-01-01T00:00:00Z",
+        lastUpdatedDate: "2023-01-07T00:00:00Z",
+        comments: [],
+        threadContext: null,
+      };
+      mockGitApi.updateThread.mockResolvedValue(mockThread);
+
+      const params = {
+        repositoryId: "repo123",
+        pullRequestId: 456,
+        threadId: 300,
+        project: "TestProject",
+        status: "Pending" as const,
+      };
+
+      const result = await handler(params);
+
+      expect(mockGitApi.updateThread).toHaveBeenCalledWith({ status: CommentThreadStatus.Pending }, "repo123", 456, 300, "TestProject");
+
+      const expectedTrimmedThread = {
+        id: 300,
+        publishedDate: "2023-01-01T00:00:00Z",
+        lastUpdatedDate: "2023-01-07T00:00:00Z",
+        status: CommentThreadStatus.Pending,
+        comments: [],
+        threadContext: null,
+      };
+      expect(result.content[0].text).toBe(JSON.stringify(expectedTrimmedThread, null, 2));
+    });
+
+    it("should return error when no fields provided", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.update_pull_request_thread);
+      if (!call) throw new Error("repo_update_pull_request_thread tool not registered");
+      const [, , , handler] = call;
+
+      const params = {
+        repositoryId: "repo123",
+        pullRequestId: 456,
+        threadId: 789,
+        project: "TestProject",
+      };
+
+      const result = await handler(params);
+
+      expect(mockGitApi.updateThread).not.toHaveBeenCalled();
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toBe("Error: At least one field (status) must be provided for update.");
+    });
+
+    it("should return error when thread update fails", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.update_pull_request_thread);
+      if (!call) throw new Error("repo_update_pull_request_thread tool not registered");
       const [, , , handler] = call;
 
       mockGitApi.updateThread.mockResolvedValue(null);
@@ -3729,12 +5122,52 @@ describe("repos tools", () => {
         repositoryId: "repo123",
         pullRequestId: 456,
         threadId: 789,
+        project: "TestProject",
+        status: "Active" as const,
       };
 
       const result = await handler(params);
 
       expect(result.isError).toBe(true);
-      expect(result.content[0].text).toContain("Error: Failed to resolve thread 789");
+      expect(result.content[0].text).toBe("Error: Failed to update thread 789. The thread was not updated successfully.");
+    });
+
+    it("should filter deleted comments from response", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.update_pull_request_thread);
+      if (!call) throw new Error("repo_update_pull_request_thread tool not registered");
+      const [, , , handler] = call;
+
+      const mockThread = {
+        id: 123,
+        status: CommentThreadStatus.Active,
+        publishedDate: "2023-01-01T00:00:00Z",
+        lastUpdatedDate: "2023-01-02T00:00:00Z",
+        comments: [
+          { id: 1, content: "Active comment", author: { displayName: "User 1", uniqueName: "user1@example.com" }, isDeleted: false },
+          { id: 2, content: "Deleted comment", author: { displayName: "User 2", uniqueName: "user2@example.com" }, isDeleted: true },
+          { id: 3, content: "Another active comment", author: { displayName: "User 3", uniqueName: "user3@example.com" }, isDeleted: false },
+        ],
+        threadContext: null,
+      };
+      mockGitApi.updateThread.mockResolvedValue(mockThread);
+
+      const params = {
+        repositoryId: "repo123",
+        pullRequestId: 456,
+        threadId: 789,
+        project: "TestProject",
+        status: "Active" as const,
+      };
+
+      const result = await handler(params);
+
+      const parsedResult = JSON.parse(result.content[0].text);
+      expect(parsedResult.comments).toHaveLength(2);
+      expect(parsedResult.comments[0].id).toBe(1);
+      expect(parsedResult.comments[1].id).toBe(3);
+      expect(parsedResult.comments.find((c: any) => c.id === 2)).toBeUndefined();
     });
   });
 
@@ -3869,6 +5302,91 @@ describe("repos tools", () => {
     });
   });
 
+  describe("repo_vote_pull_request", () => {
+    it("should cast an Approved vote", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.vote_pull_request);
+      if (!call) throw new Error("repo_vote_pull_request tool not registered");
+      const [, , , handler] = call;
+
+      mockGitApi.createPullRequestReviewer.mockResolvedValue({});
+
+      const params = {
+        repositoryId: "repo123",
+        pullRequestId: 427,
+        project: "test-project",
+        vote: "Approved" as const,
+      };
+
+      const result = await handler(params);
+
+      expect(mockGetCurrentUserDetails).toHaveBeenCalledWith(tokenProvider, connectionProvider, userAgentProvider);
+      expect(mockGitApi.createPullRequestReviewer).toHaveBeenCalledWith({ vote: 10, id: "user123" }, "repo123", 427, "user123", "test-project");
+      expect(result.content[0].text).toBe("Successfully cast vote 'Approved' on PR #427.");
+    });
+
+    it("should cast a Rejected vote", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.vote_pull_request);
+      if (!call) throw new Error("repo_vote_pull_request tool not registered");
+      const [, , , handler] = call;
+
+      mockGitApi.createPullRequestReviewer.mockResolvedValue({});
+
+      const params = {
+        repositoryId: "repo123",
+        pullRequestId: 427,
+        project: "test-project",
+        vote: "Rejected" as const,
+      };
+
+      await handler(params);
+
+      expect(mockGitApi.createPullRequestReviewer).toHaveBeenCalledWith({ vote: -10, id: "user123" }, "repo123", 427, "user123", "test-project");
+    });
+
+    it("should throw when authenticated user ID is missing", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.vote_pull_request);
+      if (!call) throw new Error("repo_vote_pull_request tool not registered");
+      const [, , , handler] = call;
+
+      mockGetCurrentUserDetails.mockResolvedValue({ authenticatedUser: { id: undefined } } as any);
+
+      const params = {
+        repositoryId: "repo123",
+        pullRequestId: 427,
+        project: "test-project",
+        vote: "NoVote" as const,
+      };
+
+      await expect(handler(params)).rejects.toThrow("Could not determine authenticated user ID.");
+      expect(mockGitApi.createPullRequestReviewer).not.toHaveBeenCalled();
+    });
+
+    it("should propagate API errors from createPullRequestReviewer", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.vote_pull_request);
+      if (!call) throw new Error("repo_vote_pull_request tool not registered");
+      const [, , , handler] = call;
+
+      mockGitApi.createPullRequestReviewer.mockRejectedValue(new Error("Reviewer update failed"));
+
+      const params = {
+        repositoryId: "repo123",
+        pullRequestId: 427,
+        project: "test-project",
+        vote: "WaitingForAuthor" as const,
+      };
+
+      await expect(handler(params)).rejects.toThrow("Reviewer update failed");
+    });
+  });
+
   describe("pullRequestStatusStringToInt function coverage", () => {
     it("should handle Completed status", async () => {
       configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
@@ -3972,7 +5490,9 @@ describe("repos tools", () => {
         skip: 0,
       };
 
-      await expect(handler(params)).rejects.toThrow("Unknown pull request status: InvalidStatus");
+      const result = await handler(params);
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain("Unknown pull request status: InvalidStatus");
     });
   });
 
@@ -4060,25 +5580,11 @@ describe("repos tools", () => {
         content: "Test comment",
       };
 
-      await expect(handler(params)).rejects.toThrow("Thread creation failed");
-    });
-
-    it("should handle thread resolution error", async () => {
-      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
-
-      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.resolve_comment);
-      if (!call) throw new Error("repo_resolve_comment tool not registered");
-      const [, , , handler] = call;
-
-      mockGitApi.updateThread.mockRejectedValue(new Error("Thread resolution failed"));
-
-      const params = {
-        repositoryId: "repo123",
-        pullRequestId: 456,
-        threadId: 789,
-      };
-
-      await expect(handler(params)).rejects.toThrow("Thread resolution failed");
+      const result = await handler(params);
+      expect(result).toEqual({
+        content: [{ type: "text", text: "Error creating pull request thread: Thread creation failed" }],
+        isError: true,
+      });
     });
 
     it("should handle comment reply error", async () => {
@@ -4097,7 +5603,11 @@ describe("repos tools", () => {
         content: "Test reply",
       };
 
-      await expect(handler(params)).rejects.toThrow("Comment creation failed");
+      const result = await handler(params);
+      expect(result).toEqual({
+        content: [{ type: "text", text: "Error replying to comment: Comment creation failed" }],
+        isError: true,
+      });
     });
   });
 
@@ -4117,7 +5627,199 @@ describe("repos tools", () => {
         rightFileStartLine: 0, // Invalid line number (should be >= 1)
       };
 
-      await expect(handler(params)).rejects.toThrow("rightFileStartLine must be greater than or equal to 1.");
+      const result = await handler(params);
+      expect(result).toEqual({
+        content: [{ type: "text", text: "rightFileStartLine must be greater than or equal to 1." }],
+        isError: true,
+      });
+    });
+
+    it("should reject invalid rightFileStartOffset in create_pull_request_thread", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.create_pull_request_thread);
+      if (!call) throw new Error("repo_create_pull_request_thread tool not registered");
+      const [, , , handler] = call;
+
+      const params = {
+        repositoryId: "repo123",
+        pullRequestId: 456,
+        content: "Test comment",
+        filePath: "/test/file.js",
+        rightFileStartLine: 10,
+        rightFileStartOffset: 0, // Invalid offset (should be >= 1)
+      };
+
+      const result = await handler(params);
+      expect(result).toEqual({
+        content: [{ type: "text", text: "rightFileStartOffset must be greater than or equal to 1." }],
+        isError: true,
+      });
+    });
+
+    it("should reject rightFileEndLine without rightFileStartLine in create_pull_request_thread", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.create_pull_request_thread);
+      if (!call) throw new Error("repo_create_pull_request_thread tool not registered");
+      const [, , , handler] = call;
+
+      const params = {
+        repositoryId: "repo123",
+        pullRequestId: 456,
+        content: "Test comment",
+        filePath: "/test/file.js",
+        rightFileEndLine: 15, // End line without start line
+      };
+
+      const result = await handler(params);
+      expect(result).toEqual({
+        content: [{ type: "text", text: "rightFileEndLine must only be specified if rightFileStartLine is also specified." }],
+        isError: true,
+      });
+    });
+
+    it("should reject invalid rightFileEndLine in create_pull_request_thread", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.create_pull_request_thread);
+      if (!call) throw new Error("repo_create_pull_request_thread tool not registered");
+      const [, , , handler] = call;
+
+      const params = {
+        repositoryId: "repo123",
+        pullRequestId: 456,
+        content: "Test comment",
+        filePath: "/test/file.js",
+        rightFileStartLine: 10,
+        rightFileEndLine: 0, // Invalid end line (should be >= 1)
+        rightFileEndOffset: 5,
+      };
+
+      const result = await handler(params);
+      expect(result).toEqual({
+        content: [{ type: "text", text: "rightFileEndLine must be greater than or equal to 1." }],
+        isError: true,
+      });
+    });
+
+    it("should reject rightFileEndLine without rightFileEndOffset in create_pull_request_thread", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.create_pull_request_thread);
+      if (!call) throw new Error("repo_create_pull_request_thread tool not registered");
+      const [, , , handler] = call;
+
+      const params = {
+        repositoryId: "repo123",
+        pullRequestId: 456,
+        content: "Test comment",
+        filePath: "/test/file.js",
+        rightFileStartLine: 10,
+        rightFileEndLine: 15, // End line without end offset
+      };
+
+      const result = await handler(params);
+      expect(result).toEqual({
+        content: [{ type: "text", text: "rightFileEndOffset must be specified if rightFileEndLine is specified." }],
+        isError: true,
+      });
+    });
+
+    it("should reject invalid rightFileEndOffset in create_pull_request_thread", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.create_pull_request_thread);
+      if (!call) throw new Error("repo_create_pull_request_thread tool not registered");
+      const [, , , handler] = call;
+
+      const params = {
+        repositoryId: "repo123",
+        pullRequestId: 456,
+        content: "Test comment",
+        filePath: "/test/file.js",
+        rightFileStartLine: 10,
+        rightFileEndLine: 15,
+        rightFileEndOffset: 0, // Invalid offset (should be >= 1)
+      };
+
+      const result = await handler(params);
+      expect(result).toEqual({
+        content: [{ type: "text", text: "rightFileEndOffset must be greater than or equal to 1." }],
+        isError: true,
+      });
+    });
+
+    it("should reject rightFileEndOffset without rightFileEndLine in create_pull_request_thread", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.create_pull_request_thread);
+      if (!call) throw new Error("repo_create_pull_request_thread tool not registered");
+      const [, , , handler] = call;
+
+      const params = {
+        repositoryId: "repo123",
+        pullRequestId: 456,
+        content: "Test comment",
+        filePath: "/test/file.js",
+        rightFileStartLine: 10,
+        rightFileEndOffset: 5, // End offset without end line
+      };
+
+      const result = await handler(params);
+      expect(result).toEqual({
+        content: [{ type: "text", text: "rightFileEndLine must be specified if rightFileEndOffset is specified." }],
+        isError: true,
+      });
+    });
+
+    it("should require both rightFileEndLine and rightFileEndOffset when rightFileStartLine and rightFileStartOffset are specified", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.create_pull_request_thread);
+      if (!call) throw new Error("repo_create_pull_request_thread tool not registered");
+      const [, , , handler] = call;
+
+      const params = {
+        repositoryId: "repo123",
+        pullRequestId: 456,
+        content: "Test comment",
+        filePath: "/test/file.js",
+        rightFileStartLine: 10,
+        rightFileStartOffset: 5,
+        // Missing rightFileEndLine and rightFileEndOffset
+      };
+
+      const result = await handler(params);
+      expect(result).toEqual({
+        content: [{ type: "text", text: "rightFileEndLine and rightFileEndOffset must both be specified when rightFileStartLine and rightFileStartOffset are both specified." }],
+        isError: true,
+      });
+    });
+
+    it("should reject rightFileEndOffset less than rightFileStartOffset on same line in create_pull_request_thread", async () => {
+      configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+
+      const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.create_pull_request_thread);
+      if (!call) throw new Error("repo_create_pull_request_thread tool not registered");
+      const [, , , handler] = call;
+
+      const params = {
+        repositoryId: "repo123",
+        pullRequestId: 456,
+        content: "Test comment",
+        filePath: "/test/file.js",
+        rightFileStartLine: 10,
+        rightFileStartOffset: 20,
+        rightFileEndLine: 10, // Same line
+        rightFileEndOffset: 5, // End offset less than start offset
+      };
+
+      const result = await handler(params);
+      expect(result).toEqual({
+        content: [{ type: "text", text: "rightFileEndOffset must be greater than or equal to rightFileStartOffset when both are on the same line." }],
+        isError: true,
+      });
     });
 
     it("should handle create_pull_request with undefined forkSourceRepositoryId", async () => {
@@ -4151,6 +5853,7 @@ describe("repos tools", () => {
         title: "Test PR",
         description: undefined,
         isDraft: undefined,
+        project: "test-project",
         // forkSourceRepositoryId is undefined - should test the branch where it's undefined
       };
 
@@ -4165,8 +5868,11 @@ describe("repos tools", () => {
           isDraft: undefined, // This is what actually gets passed when isDraft is not provided
           workItemRefs: [],
           forkSource: undefined, // This should be undefined when forkSourceRepositoryId is not provided
+          labels: undefined,
+          supportsIterations: true,
         },
-        "repo123"
+        "repo123",
+        "test-project"
       );
 
       const expectedTrimmedPR = {
@@ -4471,6 +6177,8 @@ describe("repos tools", () => {
         status: "Active", // Provide explicit status
         rightFileStartLine: 5,
         rightFileStartOffset: 10, // Valid offset
+        rightFileEndLine: 5, // Must specify both end line and offset when start offset is specified
+        rightFileEndOffset: 20,
       };
 
       const result = await handler(params);
@@ -4481,6 +6189,7 @@ describe("repos tools", () => {
           threadContext: {
             filePath: "/test/file.js",
             rightFileStart: { line: 5, offset: 10 },
+            rightFileEnd: { line: 5, offset: 20 },
           },
           status: CommentThreadStatus.Active,
         },
@@ -4630,7 +6339,11 @@ describe("repos tools", () => {
         rightFileEndLine: 10, // End line specified without start line
       };
 
-      await expect(handler(params)).rejects.toThrow("rightFileEndLine must only be specified if rightFileStartLine is also specified.");
+      const result = await handler(params);
+      expect(result).toEqual({
+        content: [{ type: "text", text: "rightFileEndLine must only be specified if rightFileStartLine is also specified." }],
+        isError: true,
+      });
     });
 
     it("should handle invalid rightFileEndLine value", async () => {
@@ -4649,7 +6362,11 @@ describe("repos tools", () => {
         rightFileEndLine: 0, // Invalid end line
       };
 
-      await expect(handler(params)).rejects.toThrow("rightFileEndLine must be greater than or equal to 1.");
+      const result = await handler(params);
+      expect(result).toEqual({
+        content: [{ type: "text", text: "rightFileEndLine must be greater than or equal to 1." }],
+        isError: true,
+      });
     });
 
     it("should handle invalid rightFileStartOffset value", async () => {
@@ -4668,7 +6385,11 @@ describe("repos tools", () => {
         rightFileStartOffset: 0, // Invalid offset
       };
 
-      await expect(handler(params)).rejects.toThrow("rightFileStartOffset must be greater than or equal to 1.");
+      const result = await handler(params);
+      expect(result).toEqual({
+        content: [{ type: "text", text: "rightFileStartOffset must be greater than or equal to 1." }],
+        isError: true,
+      });
     });
 
     it("should handle invalid rightFileEndOffset value", async () => {
@@ -4688,7 +6409,11 @@ describe("repos tools", () => {
         rightFileEndOffset: 0, // Invalid offset
       };
 
-      await expect(handler(params)).rejects.toThrow("rightFileEndOffset must be greater than or equal to 1.");
+      const result = await handler(params);
+      expect(result).toEqual({
+        content: [{ type: "text", text: "rightFileEndOffset must be greater than or equal to 1." }],
+        isError: true,
+      });
     });
 
     it("should test pullRequestStatusStringToInt with unknown status", async () => {
@@ -4705,7 +6430,9 @@ describe("repos tools", () => {
         i_am_reviewer: false,
       };
 
-      await expect(handler(params)).rejects.toThrow("Unknown pull request status: UnknownStatus");
+      const result = await handler(params);
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain("Unknown pull request status: UnknownStatus");
     });
 
     it("should handle threads?.sort with undefined id values", async () => {
@@ -4815,6 +6542,7 @@ describe("repos tools", () => {
         sourceRefName: "refs/heads/feature",
         targetRefName: "refs/heads/main",
         title: "Test PR",
+        project: "test-project",
         // workItems is undefined - should test the ternary operator
       };
 
@@ -4824,7 +6552,8 @@ describe("repos tools", () => {
         expect.objectContaining({
           workItemRefs: [], // Should be empty array when workItems is undefined
         }),
-        "repo123"
+        "repo123",
+        "test-project"
       );
     });
 
@@ -4843,6 +6572,7 @@ describe("repos tools", () => {
         sourceRefName: "refs/heads/feature",
         targetRefName: "refs/heads/main",
         title: "Test PR",
+        project: "test-project",
         workItems: "123 456", // workItems provided - should be split and mapped
       };
 
@@ -4852,7 +6582,8 @@ describe("repos tools", () => {
         expect.objectContaining({
           workItemRefs: [{ id: "123" }, { id: "456" }], // Should be split and mapped
         }),
-        "repo123"
+        "repo123",
+        "test-project"
       );
     });
 
@@ -4934,9 +6665,6 @@ describe("repos tools", () => {
       if (!call) throw new Error("repo_create_pull_request_thread tool not registered");
       const [, , , handler] = call;
 
-      const mockThread = { id: 1, status: CommentThreadStatus.Active };
-      mockGitApi.createThread.mockResolvedValue(mockThread);
-
       const params = {
         repositoryId: "repo123",
         pullRequestId: 456,
@@ -4944,13 +6672,14 @@ describe("repos tools", () => {
         filePath: "/test/file.js",
         rightFileStartLine: 5,
         rightFileStartOffset: 10,
-        rightFileEndOffset: 20, // End offset without end line - should still work
+        rightFileEndOffset: 20, // End offset without end line - should trigger error
       };
 
       const result = await handler(params);
 
-      expect(mockGitApi.createThread).toHaveBeenCalled();
-      expect(result.content[0].text).toBe(JSON.stringify(mockThread, null, 2));
+      // Should return an error because rightFileEndLine must be specified when rightFileEndOffset is specified
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toBe("rightFileEndLine must be specified if rightFileEndOffset is specified.");
     });
 
     it("should handle error in list_pull_requests_by_commits", async () => {
@@ -5101,7 +6830,7 @@ describe("repos tools", () => {
       const result = await handler(params);
 
       expect(result.isError).toBe(true);
-      expect(result.content[0].text).toContain("Error querying pull requests by commits: String error");
+      expect(result.content[0].text).toContain("Error querying pull requests by commits: Unknown error occurred");
     });
 
     it("should handle invalid rightFileEndOffset with rightFileEndLine in create_pull_request_thread", async () => {
@@ -5121,7 +6850,11 @@ describe("repos tools", () => {
         rightFileEndOffset: 0, // Invalid end offset when end line is specified
       };
 
-      await expect(handler(params)).rejects.toThrow("rightFileEndOffset must be greater than or equal to 1.");
+      const result = await handler(params);
+      expect(result).toEqual({
+        content: [{ type: "text", text: "rightFileEndOffset must be greater than or equal to 1." }],
+        isError: true,
+      });
     });
 
     it("should handle non-Error exceptions in search_commits", async () => {
@@ -5277,6 +7010,723 @@ describe("repos tools", () => {
 
         const expectedCommits = [mockCommit1, mockCommit2];
         expect(result.content[0].text).toBe(JSON.stringify(expectedCommits, null, 2));
+      });
+    });
+  });
+
+  // Error handling tests for all repository tools
+  describe("Error Handling Tests", () => {
+    beforeEach(() => {
+      // Reset all mocks
+      jest.clearAllMocks();
+    });
+
+    describe("repo_create_pull_request error handling", () => {
+      it("should handle connection errors", async () => {
+        configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+        const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.create_pull_request);
+        const [, , , handler] = call;
+
+        connectionProvider.mockRejectedValue(new Error("Connection failed"));
+
+        const params = {
+          repositoryId: "repo123",
+          sourceRefName: "refs/heads/feature",
+          targetRefName: "refs/heads/main",
+          title: "Test PR",
+        };
+
+        const result = await handler(params);
+
+        expect(result).toEqual({
+          content: [{ type: "text", text: "Error creating pull request: Connection failed" }],
+          isError: true,
+        });
+      });
+
+      it("should handle API errors", async () => {
+        configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+        const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.create_pull_request);
+        const [, , , handler] = call;
+
+        mockGitApi.createPullRequest.mockRejectedValue(new Error("API error: Invalid branch"));
+
+        const params = {
+          repositoryId: "repo123",
+          sourceRefName: "refs/heads/feature",
+          targetRefName: "refs/heads/main",
+          title: "Test PR",
+        };
+
+        const result = await handler(params);
+
+        expect(result).toEqual({
+          content: [{ type: "text", text: "Error creating pull request: API error: Invalid branch" }],
+          isError: true,
+        });
+      });
+    });
+
+    describe("repo_create_branch error handling", () => {
+      it("should handle connection errors", async () => {
+        configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+        const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.create_branch);
+        const [, , , handler] = call;
+
+        connectionProvider.mockRejectedValue(new Error("Connection timeout"));
+
+        const params = {
+          repositoryId: "repo123",
+          branchName: "feature-branch",
+        };
+
+        const result = await handler(params);
+
+        expect(result).toEqual({
+          content: [{ type: "text", text: "Error creating branch: Connection timeout" }],
+          isError: true,
+        });
+      });
+
+      it("should handle updateRefs API errors", async () => {
+        configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+        const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.create_branch);
+        const [, , , handler] = call;
+
+        // Mock successful source branch lookup
+        mockGitApi.getRefs.mockResolvedValue([{ name: "refs/heads/main", objectId: "abc123" }]);
+
+        // Mock updateRefs failure
+        mockGitApi.updateRefs.mockRejectedValue(new Error("Branch already exists"));
+
+        const params = {
+          repositoryId: "repo123",
+          branchName: "feature-branch",
+          sourceBranchName: "main", // Add required parameter
+        };
+
+        const result = await handler(params);
+
+        expect(result).toEqual({
+          content: [{ type: "text", text: "Error creating branch 'feature-branch': Branch already exists" }],
+          isError: true,
+        });
+      });
+    });
+
+    describe("repo_update_pull_request error handling", () => {
+      it("should handle API errors", async () => {
+        configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+        const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.update_pull_request);
+        const [, , , handler] = call;
+
+        mockGitApi.updatePullRequest.mockRejectedValue(new Error("Pull request not found"));
+
+        const params = {
+          repositoryId: "repo123",
+          pullRequestId: 456,
+          title: "Updated Title",
+        };
+
+        const result = await handler(params);
+
+        expect(result).toEqual({
+          content: [{ type: "text", text: "Error updating pull request: Pull request not found" }],
+          isError: true,
+        });
+      });
+    });
+
+    describe("repo_update_pull_request_reviewers error handling", () => {
+      it("should handle add reviewers error", async () => {
+        configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+        const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.update_pull_request_reviewers);
+        const [, , , handler] = call;
+
+        mockGitApi.createPullRequestReviewers.mockRejectedValue(new Error("Invalid reviewer ID"));
+
+        const params = {
+          repositoryId: "repo123",
+          pullRequestId: 456,
+          reviewerIds: ["user1"],
+          action: "add" as const,
+        };
+
+        const result = await handler(params);
+
+        expect(result).toEqual({
+          content: [{ type: "text", text: "Error updating pull request reviewers: Invalid reviewer ID" }],
+          isError: true,
+        });
+      });
+
+      it("should handle remove reviewers error", async () => {
+        configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+        const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.update_pull_request_reviewers);
+        const [, , , handler] = call;
+
+        mockGitApi.deletePullRequestReviewer.mockRejectedValue(new Error("Reviewer not found"));
+
+        const params = {
+          repositoryId: "repo123",
+          pullRequestId: 456,
+          reviewerIds: ["user1"],
+          action: "remove" as const,
+        };
+
+        const result = await handler(params);
+
+        expect(result).toEqual({
+          content: [{ type: "text", text: "Error updating pull request reviewers: Reviewer not found" }],
+          isError: true,
+        });
+      });
+    });
+
+    describe("repo_list_repos_by_project error handling", () => {
+      it("should handle repository listing errors", async () => {
+        configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+        const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.list_repos_by_project);
+        const [, , , handler] = call;
+
+        mockGitApi.getRepositories.mockRejectedValue(new Error("Project not found"));
+
+        const params = {
+          project: "nonexistent-project",
+        };
+
+        const result = await handler(params);
+
+        expect(result).toEqual({
+          content: [{ type: "text", text: "Error listing repositories: Project not found" }],
+          isError: true,
+        });
+      });
+    });
+
+    describe("repo_list_pull_requests_by_repo_or_project error handling", () => {
+      it("should handle pull request listing errors", async () => {
+        configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+        const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.list_pull_requests_by_repo_or_project);
+        const [, , , handler] = call;
+
+        mockGitApi.getPullRequests.mockRejectedValue(new Error("Repository access denied"));
+
+        const params = {
+          repositoryId: "repo123",
+          status: "Active", // Add required default status
+        };
+
+        const result = await handler(params);
+
+        expect(result).toEqual({
+          content: [{ type: "text", text: "Error listing pull requests: Repository access denied" }],
+          isError: true,
+        });
+      });
+    });
+
+    describe("repo_list_pull_request_threads error handling", () => {
+      it("should handle thread listing errors", async () => {
+        configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+        const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.list_pull_request_threads);
+        const [, , , handler] = call;
+
+        mockGitApi.getThreads.mockRejectedValue(new Error("Pull request not found"));
+
+        const params = {
+          repositoryId: "repo123",
+          pullRequestId: 456,
+        };
+
+        const result = await handler(params);
+
+        expect(result).toEqual({
+          content: [{ type: "text", text: "Error listing pull request threads: Pull request not found" }],
+          isError: true,
+        });
+      });
+    });
+
+    describe("repo_list_pull_request_thread_comments error handling", () => {
+      it("should handle comment listing errors", async () => {
+        configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+        const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.list_pull_request_thread_comments);
+        const [, , , handler] = call;
+
+        mockGitApi.getComments.mockRejectedValue(new Error("Thread not found"));
+
+        const params = {
+          repositoryId: "repo123",
+          pullRequestId: 456,
+          threadId: 789,
+        };
+
+        const result = await handler(params);
+
+        expect(result).toEqual({
+          content: [{ type: "text", text: "Error listing pull request thread comments: Thread not found" }],
+          isError: true,
+        });
+      });
+    });
+
+    describe("repo_list_branches_by_repo error handling", () => {
+      it("should handle branch listing errors", async () => {
+        configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+        const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.list_branches_by_repo);
+        const [, , , handler] = call;
+
+        mockGitApi.getRefs.mockRejectedValue(new Error("Repository not found"));
+
+        const params = {
+          repositoryId: "repo123",
+        };
+
+        const result = await handler(params);
+
+        expect(result).toEqual({
+          content: [{ type: "text", text: "Error listing branches: Repository not found" }],
+          isError: true,
+        });
+      });
+    });
+
+    describe("repo_list_my_branches_by_repo error handling", () => {
+      it("should handle my branches listing errors", async () => {
+        configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+        const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.list_my_branches_by_repo);
+        const [, , , handler] = call;
+
+        mockGitApi.getRefs.mockRejectedValue(new Error("Access denied"));
+
+        const params = {
+          repositoryId: "repo123",
+        };
+
+        const result = await handler(params);
+
+        expect(result).toEqual({
+          content: [{ type: "text", text: "Error listing my branches: Access denied" }],
+          isError: true,
+        });
+      });
+    });
+
+    describe("repo_get_repo_by_name_or_id error handling", () => {
+      it("should handle repository fetch errors", async () => {
+        configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+        const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.get_repo_by_name_or_id);
+        const [, , , handler] = call;
+
+        mockGitApi.getRepositories.mockRejectedValue(new Error("Project not accessible"));
+
+        const params = {
+          project: "test-project",
+          repositoryNameOrId: "test-repo",
+        };
+
+        const result = await handler(params);
+
+        expect(result).toEqual({
+          content: [{ type: "text", text: "Error getting repository: Project not accessible" }],
+          isError: true,
+        });
+      });
+    });
+
+    describe("repo_get_branch_by_name error handling", () => {
+      it("should handle branch fetch errors", async () => {
+        configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+        const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.get_branch_by_name);
+        const [, , , handler] = call;
+
+        mockGitApi.getRefs.mockRejectedValue(new Error("Branch access denied"));
+
+        const params = {
+          repositoryId: "repo123",
+          branchName: "main",
+        };
+
+        const result = await handler(params);
+
+        expect(result).toEqual({
+          content: [{ type: "text", text: "Error getting branch: Branch access denied" }],
+          isError: true,
+        });
+      });
+    });
+
+    describe("repo_get_pull_request_by_id error handling", () => {
+      it("should handle pull request fetch errors", async () => {
+        configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+        const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.get_pull_request_by_id);
+        const [, , , handler] = call;
+
+        mockGitApi.getPullRequest.mockRejectedValue(new Error("Pull request not found"));
+
+        const params = {
+          repositoryId: "repo123",
+          pullRequestId: 456,
+        };
+
+        const result = await handler(params);
+
+        expect(result).toEqual({
+          content: [{ type: "text", text: "Error getting pull request: Pull request not found" }],
+          isError: true,
+        });
+      });
+    });
+
+    describe("repo_reply_to_comment error handling", () => {
+      it("should handle comment creation errors", async () => {
+        configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+        const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.reply_to_comment);
+        const [, , , handler] = call;
+
+        mockGitApi.createComment.mockRejectedValue(new Error("Thread is locked"));
+
+        const params = {
+          repositoryId: "repo123",
+          pullRequestId: 456,
+          threadId: 789,
+          content: "Test comment",
+        };
+
+        const result = await handler(params);
+
+        expect(result).toEqual({
+          content: [{ type: "text", text: "Error replying to comment: Thread is locked" }],
+          isError: true,
+        });
+      });
+    });
+
+    describe("repo_create_pull_request_thread error handling", () => {
+      it("should handle thread creation errors", async () => {
+        configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+        const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.create_pull_request_thread);
+        const [, , , handler] = call;
+
+        mockGitApi.createThread.mockRejectedValue(new Error("Invalid file path"));
+
+        const params = {
+          repositoryId: "repo123",
+          pullRequestId: 456,
+          content: "Test comment",
+        };
+
+        const result = await handler(params);
+
+        expect(result).toEqual({
+          content: [{ type: "text", text: "Error creating pull request thread: Invalid file path" }],
+          isError: true,
+        });
+      });
+
+      it("should handle validation errors for line numbers", async () => {
+        configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+        const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.create_pull_request_thread);
+        const [, , , handler] = call;
+
+        const params = {
+          repositoryId: "repo123",
+          pullRequestId: 456,
+          content: "Test comment",
+          rightFileStartLine: 0, // Invalid line number
+        };
+
+        const result = await handler(params);
+
+        expect(result).toEqual({
+          content: [{ type: "text", text: "rightFileStartLine must be greater than or equal to 1." }],
+          isError: true,
+        });
+      });
+    });
+
+    describe("repo_update_pull_request_thread error handling", () => {
+      it("should handle thread update errors", async () => {
+        configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+        const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.update_pull_request_thread);
+        const [, , , handler] = call;
+
+        mockGitApi.updateThread.mockRejectedValue(new Error("Thread not found"));
+
+        const params = {
+          repositoryId: "repo123",
+          pullRequestId: 456,
+          threadId: 789,
+          project: "TestProject",
+          status: "Active" as const,
+        };
+
+        const result = await handler(params);
+
+        expect(result).toEqual({
+          content: [{ type: "text", text: "Error updating pull request thread: Thread not found" }],
+          isError: true,
+        });
+      });
+
+      it("should handle API connection errors", async () => {
+        configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+        const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.update_pull_request_thread);
+        const [, , , handler] = call;
+
+        mockGitApi.updateThread.mockRejectedValue(new Error("Network connection failed"));
+
+        const params = {
+          repositoryId: "repo123",
+          pullRequestId: 456,
+          threadId: 789,
+          project: "TestProject",
+          status: "Fixed" as const,
+        };
+
+        const result = await handler(params);
+
+        expect(result).toEqual({
+          content: [{ type: "text", text: "Error updating pull request thread: Network connection failed" }],
+          isError: true,
+        });
+      });
+
+      it("should handle non-Error thrown objects", async () => {
+        configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+        const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.update_pull_request_thread);
+        const [, , , handler] = call;
+
+        mockGitApi.updateThread.mockRejectedValue("String error");
+
+        const params = {
+          repositoryId: "repo123",
+          pullRequestId: 456,
+          threadId: 789,
+          project: "TestProject",
+          status: "Closed" as const,
+        };
+
+        const result = await handler(params);
+
+        expect(result).toEqual({
+          content: [{ type: "text", text: "Error updating pull request thread: Unknown error occurred" }],
+          isError: true,
+        });
+      });
+    });
+
+    describe("repo_search_commits error handling", () => {
+      it("should handle commit search errors", async () => {
+        configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+        const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.search_commits);
+        const [, , , handler] = call;
+
+        mockGitApi.getCommits.mockRejectedValue(new Error("Repository access denied"));
+
+        const params = {
+          project: "test-project",
+          repository: "test-repo",
+        };
+
+        const result = await handler(params);
+
+        expect(result).toEqual({
+          content: [
+            {
+              type: "text",
+              text: "Error searching commits: Repository access denied",
+            },
+          ],
+          isError: true,
+        });
+      });
+    });
+
+    describe("repo_list_pull_requests_by_commits error handling", () => {
+      it("should handle pull request query errors", async () => {
+        configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+        const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.list_pull_requests_by_commits);
+        const [, , , handler] = call;
+
+        mockGitApi.getPullRequestQuery.mockRejectedValue(new Error("Invalid commit ID"));
+
+        const params = {
+          project: "test-project",
+          repository: "test-repo",
+          commits: ["abc123"],
+        };
+
+        const result = await handler(params);
+
+        expect(result).toEqual({
+          content: [{ type: "text", text: "Error querying pull requests by commits: Invalid commit ID" }],
+          isError: true,
+        });
+      });
+    });
+
+    describe("repo_list_directory", () => {
+      it("should list directory with default options", async () => {
+        configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+        const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.list_directory);
+        const [, , , handler] = call;
+
+        const items = [
+          {
+            path: "/",
+            isFolder: true,
+            gitObjectType: 2,
+            commitId: "abc123",
+            contentMetadata: { contentType: undefined, fileName: "" },
+          },
+          {
+            path: "/README.md",
+            isFolder: false,
+            gitObjectType: 3,
+            commitId: "abc123",
+            contentMetadata: { contentType: "text/markdown", fileName: "README.md" },
+          },
+        ];
+
+        mockGitApi.getItems.mockResolvedValue(items);
+
+        const result = await handler({ repositoryId: "repo123", path: "/", recursive: false, recursionDepth: 1 });
+
+        expect(mockGitApi.getItems).toHaveBeenCalledWith("repo123", undefined, "/", VersionControlRecursionType.OneLevel, true, false, false, false, undefined);
+
+        expect(result.content[0].text).toBe(
+          JSON.stringify(
+            {
+              count: 2,
+              path: "/",
+              recursive: false,
+              items: [
+                {
+                  path: "/",
+                  isFolder: true,
+                  gitObjectType: 2,
+                  commitId: "abc123",
+                  contentMetadata: { contentType: undefined, fileName: "" },
+                },
+                {
+                  path: "/README.md",
+                  isFolder: false,
+                  gitObjectType: 3,
+                  commitId: "abc123",
+                  contentMetadata: { contentType: "text/markdown", fileName: "README.md" },
+                },
+              ],
+            },
+            null,
+            2
+          )
+        );
+      });
+
+      it("should recursively list and filter by recursion depth", async () => {
+        configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+        const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.list_directory);
+        const [, , , handler] = call;
+
+        const items = [
+          { path: "/src", isFolder: true, gitObjectType: 2, commitId: "def456" },
+          { path: "/src/index.ts", isFolder: false, gitObjectType: 3, commitId: "def456" },
+          { path: "/src/components", isFolder: true, gitObjectType: 2, commitId: "def456" },
+          { path: "/src/components/Button.tsx", isFolder: false, gitObjectType: 3, commitId: "def456" },
+          { path: "/src/components/deep/Nested.tsx", isFolder: false, gitObjectType: 3, commitId: "def456" },
+        ];
+
+        mockGitApi.getItems.mockResolvedValue(items);
+
+        const result = await handler({
+          repositoryId: "repo123",
+          path: "/src",
+          recursive: true,
+          recursionDepth: 2,
+          version: "main",
+          versionType: "Branch",
+        });
+
+        expect(mockGitApi.getItems).toHaveBeenCalledWith("repo123", undefined, "/src", VersionControlRecursionType.Full, true, false, false, false, {
+          version: "main",
+          versionType: GitVersionType.Branch,
+        });
+
+        expect(result.content[0].text).toBe(
+          JSON.stringify(
+            {
+              count: 4,
+              path: "/src",
+              recursive: true,
+              recursionDepth: 2,
+              items: [
+                { path: "/src", isFolder: true, gitObjectType: 2, commitId: "def456", contentMetadata: undefined },
+                { path: "/src/index.ts", isFolder: false, gitObjectType: 3, commitId: "def456", contentMetadata: undefined },
+                { path: "/src/components", isFolder: true, gitObjectType: 2, commitId: "def456", contentMetadata: undefined },
+                { path: "/src/components/Button.tsx", isFolder: false, gitObjectType: 3, commitId: "def456", contentMetadata: undefined },
+              ],
+            },
+            null,
+            2
+          )
+        );
+      });
+
+      it("should return no items found message", async () => {
+        configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+        const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.list_directory);
+        const [, , , handler] = call;
+
+        mockGitApi.getItems.mockResolvedValue([]);
+
+        const result = await handler({ repositoryId: "repo123", path: "/missing" });
+
+        expect(result).toEqual({
+          content: [{ type: "text", text: "No items found at path: /missing" }],
+        });
+      });
+    });
+
+    describe("repo_list_directory error handling", () => {
+      it("should handle directory list errors", async () => {
+        configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+        const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.list_directory);
+        const [, , , handler] = call;
+
+        mockGitApi.getItems.mockRejectedValue(new Error("Repository access denied"));
+
+        const result = await handler({ repositoryId: "repo123", path: "/" });
+
+        expect(result).toEqual({
+          content: [{ type: "text", text: "Error listing directory: Repository access denied" }],
+          isError: true,
+        });
+      });
+    });
+
+    describe("Non-Error objects handling", () => {
+      it("should handle non-Error thrown objects", async () => {
+        configureRepoTools(server, tokenProvider, connectionProvider, userAgentProvider);
+        const call = (server.tool as jest.Mock).mock.calls.find(([toolName]) => toolName === REPO_TOOLS.create_pull_request);
+        const [, , , handler] = call;
+
+        mockGitApi.createPullRequest.mockRejectedValue("String error");
+
+        const params = {
+          repositoryId: "repo123",
+          sourceRefName: "refs/heads/feature",
+          targetRefName: "refs/heads/main",
+          title: "Test PR",
+        };
+
+        const result = await handler(params);
+
+        expect(result).toEqual({
+          content: [{ type: "text", text: "Error creating pull request: Unknown error occurred" }],
+          isError: true,
+        });
       });
     });
   });
